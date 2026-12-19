@@ -18,7 +18,7 @@ export function TitleBar() {
     <div className="titlebar" data-tauri-drag-region>
       <div className="titlebar__brand" data-tauri-drag-region>
         <span className="titlebar__mark">
-          <Icon.Logo size={13} />
+          <Icon.Logo size={15} />
         </span>
         <span data-tauri-drag-region>Better Download Manager</span>
       </div>

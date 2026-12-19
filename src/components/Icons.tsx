@@ -175,10 +175,11 @@ export const Icon = {
     </Svg>
   ),
   Logo: (p: P) => (
-    <Svg {...p} strokeWidth={2}>
-      <path d="M12 4v11" />
-      <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
-      <path d="M5 19.5h14" />
+    // The app mark: a download arrow inside a 70% progress ring (matches assets/logo-mark.svg).
+    <Svg {...p} strokeWidth={2.1}>
+      <circle cx="12" cy="12" r="9.25" strokeOpacity={0.28} />
+      <circle cx="12" cy="12" r="9.25" pathLength={100} strokeDasharray="70 100" transform="rotate(-90 12 12)" />
+      <path d="M12 7.6V16M8.9 12.9L12 16L15.1 12.9" />
     </Svg>
   ),
 };
