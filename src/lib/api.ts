@@ -1,0 +1,83 @@
+import type {
+  AddDownloadRequest,
+  Download,
+  DownloadDetail,
+  EngineEvent,
+  Priority,
+  ProbeResult,
+  Settings,
+  WifiInfo,
+} from "./types";
+
+/** Everything the UI needs from the engine. Implemented by Tauri IPC or the in-browser mock. */
+export interface EngineApi {
+  readonly isNative: boolean;
+  subscribe(onEvent: (e: EngineEvent) => void): Promise<() => void>;
+  probeUrl(url: string, headers?: Record<string, string> | null): Promise<ProbeResult>;
+  addDownload(request: AddDownloadRequest): Promise<Download>;
+  pause(id: string): Promise<void>;
+  resume(id: string): Promise<void>;
+  remove(id: string, deleteFile: boolean): Promise<void>;
+  refreshUrl(id: string, url: string): Promise<void>;
+  pauseAll(): Promise<void>;
+  resumeAll(): Promise<void>;
+  setPriority(id: string, priority: Priority): Promise<void>;
+  getDetail(id: string): Promise<DownloadDetail>;
+  openFile(id: string): Promise<void>;
+  showInFolder(id: string): Promise<void>;
+  getSettings(): Promise<Settings>;
+  updateSettings(settings: Settings): Promise<Settings>;
+  getWifiInfo(): Promise<WifiInfo | null>;
+  pickFolder(current?: string): Promise<string | null>;
+}
+
+export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+async function createTauriApi(): Promise<EngineApi> {
+  const { invoke, Channel } = await import("@tauri-apps/api/core");
+  return {
+    isNative: true,
+    async subscribe(onEvent) {
+      let active = true;
+      const channel = new Channel<EngineEvent>();
+      channel.onmessage = (msg) => {
+        if (active) onEvent(msg);
+      };
+      await invoke("subscribe_events", { onEvent: channel });
+      return () => {
+        active = false;
+      };
+    },
+    probeUrl: (url, headers = null) => invoke("probe_url", { url, headers }),
+    addDownload: (request) => invoke("add_download", { request }),
+    pause: (id) => invoke("pause_download", { id }),
+    resume: (id) => invoke("resume_download", { id }),
+    remove: (id, deleteFile) => invoke("remove_download", { id, deleteFile }),
+    refreshUrl: (id, url) => invoke("refresh_url", { id, url }),
+    pauseAll: () => invoke("pause_all"),
+    resumeAll: () => invoke("resume_all"),
+    setPriority: (id, priority) => invoke("set_priority", { id, priority }),
+    getDetail: (id) => invoke("get_download_detail", { id }),
+    openFile: (id) => invoke("open_file", { id }),
+    showInFolder: (id) => invoke("show_in_folder", { id }),
+    getSettings: () => invoke("get_settings"),
+    updateSettings: (settings) => invoke("update_settings", { settings }),
+    getWifiInfo: () => invoke("get_wifi_info"),
+    async pickFolder(current) {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const res = await open({ directory: true, multiple: false, defaultPath: current });
+      return typeof res === "string" ? res : null;
+    },
+  };
+}
+
+let apiPromise: Promise<EngineApi> | null = null;
+
+export function getApi(): Promise<EngineApi> {
+  if (!apiPromise) {
+    apiPromise = isTauri
+      ? createTauriApi()
+      : import("./mock").then((m) => m.createMockApi());
+  }
+  return apiPromise;
+}

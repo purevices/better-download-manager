@@ -1,0 +1,67 @@
+/* Monochrome token scale. Elevation is expressed through luminance, not shadow or hue.
+   White is the only accent; the single permitted colour is a desaturated red for errors. */
+:root {
+  --bg-base: #0a0a0b;
+  --bg-sunken: #070708;
+  --surface-1: #111113;
+  --surface-2: #18181b;
+  --surface-3: #1f1f23;
+  --surface-4: #27272b;
+
+  --border-subtle: rgb(255 255 255 / 0.06);
+  --border-default: rgb(255 255 255 / 0.1);
+  --border-strong: rgb(255 255 255 / 0.18);
+
+  --text-primary: #ededef;
+  --text-secondary: #a1a1aa;
+  --text-tertiary: #71717a;
+  --text-quaternary: #52525b;
+
+  --fill-inverse: #fafafa;
+  --fill-inverse-hover: #ffffff;
+  --text-on-inverse: #0a0a0b;
+
+  --track: rgb(255 255 255 / 0.08);
+  --fill-paused: rgb(255 255 255 / 0.4);
+
+  --danger: #e5484d;
+  --danger-text: #ff8f8f;
+  --danger-soft: rgb(229 72 77 / 0.12);
+
+  /* Frosted "glass" for floating chrome only (menus, sheets, popovers). */
+  --glass-bg: rgb(28 28 30 / 0.72);
+  --glass-blur: blur(24px) saturate(140%);
+  --glass-border: rgb(255 255 255 / 0.1);
+  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --glass-shadow: 0 0 0 1px rgb(0 0 0 / 0.6), 0 16px 40px rgb(0 0 0 / 0.55), 0 2px 8px rgb(0 0 0 / 0.4);
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  --font-sans: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Cascadia Mono", ui-monospace, monospace;
+
+  --row-h: 46px;
+  --titlebar-h: 34px;
+  --toolbar-h: 58px;
+  --statusbar-h: 36px;
+
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root[data-black="true"] {
+  --bg-base: #000;
+  --bg-sunken: #000;
+  --surface-1: #0a0a0b;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-bg: #1f1f23;
+    --glass-blur: none;
+  }
+}
