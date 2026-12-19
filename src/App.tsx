@@ -13,6 +13,7 @@ import { StatusBar, Toasts } from "./components/StatusBar";
 import { AddDownloadSheet } from "./components/AddDownloadSheet";
 import { RefreshSheet, SettingsSheet, readBlack } from "./components/MoreSheets";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { ExtensionSheet, maybePromptExtensionSetup } from "./components/ExtensionSheet";
 import { Icon } from "./components/Icons";
 
 const PANEL_KEY = "bdm.panelHeight";
@@ -44,6 +45,11 @@ export default function App() {
       const demo = new URLSearchParams(location.search).get("demo");
       if (demo === "add") setTimeout(() => actions.openAdd("https://download.blender.org/release/Blender5.1/blender-5.1.0-windows-x64.zip"), 400);
       if (demo === "settings") setTimeout(() => setState({ settingsOpen: true }), 400);
+      if (demo === "extension") setTimeout(() => setState({ extensionOpen: true }), 400);
+    } else {
+      // First launch: offer to connect the browser once, after the window has settled.
+      const t = setTimeout(maybePromptExtensionSetup, 1200);
+      return () => clearTimeout(t);
     }
   }, []);
 
@@ -128,6 +134,7 @@ export default function App() {
       <AddDownloadSheet />
       <RefreshSheet />
       <SettingsSheet />
+      <ExtensionSheet />
       <ConfirmDialog />
       <AnimatePresence>
         {dragOver && (
@@ -214,7 +221,7 @@ function useGlobalKeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const s = getState();
-      const modal = s.addOpen || s.settingsOpen || !!s.refreshId;
+      const modal = s.addOpen || s.settingsOpen || s.extensionOpen || !!s.refreshId;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "n" && !modal) {
         e.preventDefault();
@@ -232,7 +239,7 @@ function useGlobalKeys() {
     };
     const onPaste = (e: ClipboardEvent) => {
       const s = getState();
-      if (s.addOpen || s.settingsOpen || s.refreshId) return;
+      if (s.addOpen || s.settingsOpen || s.extensionOpen || s.refreshId) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       const text = e.clipboardData?.getData("text") ?? "";

@@ -3,6 +3,7 @@ import type {
   Download,
   DownloadDetail,
   EngineEvent,
+  ExtensionStatus,
   Priority,
   ProbeResult,
   Settings,
@@ -28,6 +29,11 @@ export interface EngineApi {
   getSettings(): Promise<Settings>;
   updateSettings(settings: Settings): Promise<Settings>;
   getWifiInfo(): Promise<WifiInfo | null>;
+  getExtensionStatus(): Promise<ExtensionStatus>;
+  setupExtension(customExtensionIds?: string[] | null): Promise<ExtensionStatus>;
+  removeExtensionRegistration(): Promise<ExtensionStatus>;
+  openExtensionFolder(): Promise<void>;
+  openBrowserExtensionsPage(browser: string): Promise<void>;
   pickFolder(current?: string): Promise<string | null>;
 }
 
@@ -63,6 +69,11 @@ async function createTauriApi(): Promise<EngineApi> {
     getSettings: () => invoke("get_settings"),
     updateSettings: (settings) => invoke("update_settings", { settings }),
     getWifiInfo: () => invoke("get_wifi_info"),
+    getExtensionStatus: () => invoke("get_extension_status"),
+    setupExtension: (customExtensionIds = null) => invoke("setup_extension", { customExtensionIds }),
+    removeExtensionRegistration: () => invoke("remove_extension_registration"),
+    openExtensionFolder: () => invoke("open_extension_folder"),
+    openBrowserExtensionsPage: (browser) => invoke("open_browser_extensions_page", { browser }),
     async pickFolder(current) {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const res = await open({ directory: true, multiple: false, defaultPath: current });

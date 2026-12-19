@@ -119,3 +119,25 @@ export interface WifiInfo {
   rxRateMbps: number | null;
   txRateMbps: number | null;
 }
+
+export interface BrowserStatus {
+  key: string;
+  name: string;
+  /** The browser is installed on this PC. */
+  detected: boolean;
+  registered: boolean;
+  extensionsUrl: string;
+}
+
+export interface ExtensionStatus {
+  installed: boolean;
+  connected: boolean;
+  lastSeenMs: number | null;
+  lastExtensionId: string | null;
+  extensionDir: string;
+  manifestPath: string;
+  extensionId: string;
+  customExtensionIds: string[];
+  hostName: string;
+  browsers: BrowserStatus[];
+}

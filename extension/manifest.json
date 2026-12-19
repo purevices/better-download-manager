@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "Better Download Manager",
+  "short_name": "BDM",
+  "version": "0.2.0",
+  "description": "Fast multi-connection downloads with cookie forwarding and expired-link refresh.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAg8jgfK02ARMmriNVxJ2pNNcJ6KghpuIslA1P5xBFR1KU2VrfQ5rrNmrUWgf4K5tvmL9lp9ovir+mrJ6HWZFPb+o83DAjV3pnTcZWY/R8JpbL1PtjnKUF/xTnxjiAFicJi+mE5Qw7kD6w4x4OwKwYKYqZilY+TvnC3qTTAiWR1Epw20p1RHus3CxUQ2cVzthiPbuAGaxd+NUITn9OY6Cw5A2ViGtrF+3/JET7hiuKFFjEyr5t8C2ek+k68Ksyds+vyUT39k4tYuey6DyjhxaeRPx8F7LkGrbpAiodADslAklfVAQ1yzoYbiBdHAHtFgkl5sOADJWHSLyl+ngxkI3vKQIDAQAB",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Better Download Manager",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "downloads",
+    "cookies",
+    "contextMenus",
+    "storage",
+    "nativeMessaging",
+    "alarms",
+    "tabs",
+    "notifications"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}

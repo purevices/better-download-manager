@@ -169,5 +169,37 @@ interface WifiInfo {
 | `get_settings` | – | `Settings` |
 | `update_settings` | `{ settings: Settings }` | `Settings` |
 | `get_wifi_info` | – | `WifiInfo \| null` (null when not on Wi-Fi / not Windows) |
+| `get_extension_status` | – | `ExtensionStatus` |
+| `setup_extension` | `{ customExtensionIds?: string[] \| null }` | `ExtensionStatus` |
+| `remove_extension_registration` | – | `ExtensionStatus` |
+| `open_extension_folder` | – | `()` |
+| `open_browser_extensions_page` | `{ browser: string }` | `()` (opens e.g. `edge://extensions` in that browser) |
+
+## Browser extension types & native messaging
+
+```ts
+interface BrowserStatus {
+  key: string;                // "chrome" | "edge" | "brave" | "vivaldi" | "opera"
+  name: string;
+  detected: boolean;          // installed on this PC (App Paths)
+  registered: boolean;
+  extensionsUrl: string;      // e.g. "chrome://extensions"
+}
+
+interface ExtensionStatus {
+  installed: boolean;         // extension files extracted & ≥1 browser registered
+  connected: boolean;         // extension sent a message over the pipe within 45 s
+  lastSeenMs: number | null;
+  lastExtensionId: string | null;
+  extensionDir: string;       // %APPDATA%\dev.bdm.app\extension
+  manifestPath: string;       // %APPDATA%\dev.bdm.app\native-host\dev.bdm.app.json
+  extensionId: string;        // pinned Chromium ID for the bundled MV3 extension
+  customExtensionIds: string[];
+  hostName: string;           // "dev.bdm.app"
+  browsers: BrowserStatus[];
+}
+```
+
+The extension (`extension/`) uses Chromium Native Messaging (`dev.bdm.app`). The host manifest points straight at `better-download-manager.exe`; when Chromium starts it with a `chrome-extension://…` argument it runs as the host instead of opening a window. The host forwards 4-byte LE length-prefixed JSON requests over a per-user Windows named pipe (`PIPE_REJECT_REMOTE_CLIENTS`) to the running desktop app. No localhost TCP port is opened.
 
 The UI also runs in a plain browser with a mock engine (`src/lib/mock.ts`) when `window.__TAURI_INTERNALS__` is absent, so the frontend can be built and previewed without the backend.

@@ -1624,10 +1624,249 @@ textarea {
   }
 }
 
+/* ---------- browser extension setup ---------- */
+.ext__header {
+  align-items: flex-start;
+}
+.ext__hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.ext__tile {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  /* Same tile as the app icon. */
+  background: linear-gradient(180deg, #2a2a2e, #0a0a0b);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 8px 20px rgb(0 0 0 / 0.45);
+  color: var(--fill-inverse);
+}
+.ext__lede {
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  max-width: 400px;
+}
+.steps {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.step {
+  display: grid;
+  grid-template-columns: 26px 1fr;
+  gap: 12px;
+}
+.step__rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.step__dot {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 600 11.5px var(--font-mono);
+  color: var(--text-tertiary);
+  border: 1px solid var(--border-default);
+  background: var(--surface-2);
+  transition: background 200ms var(--ease-out), color 200ms var(--ease-out), border-color 200ms var(--ease-out);
+}
+.step--active .step__dot {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: var(--surface-4);
+}
+.step--done .step__dot {
+  color: var(--text-on-inverse);
+  background: var(--fill-inverse);
+  border-color: var(--fill-inverse);
+}
+.step__line {
+  flex: 1;
+  width: 1px;
+  min-height: 12px;
+  margin: 4px 0;
+  background: var(--border-default);
+  transition: background 300ms var(--ease-out);
+}
+.step--done .step__line {
+  background: rgb(255 255 255 / 0.45);
+}
+.step__body {
+  min-width: 0;
+  padding: 3px 0 16px;
+}
+.step--last .step__body {
+  padding-bottom: 0;
+}
+.step__title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.step--todo .step__title {
+  color: var(--text-tertiary);
+}
+.step--done .step__title {
+  color: var(--text-secondary);
+}
+.step__content {
+  overflow: hidden;
+}
+.step__inner {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 8px;
+}
+.steps__actions {
+  display: flex;
+  gap: 8px;
+}
+.howto {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: rgb(255 255 255 / 0.025);
+}
+.howto li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 4px 6px 4px 8px;
+  color: var(--text-secondary);
+}
+.howto li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+.howto strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.howto__n {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 600 10.5px var(--font-mono);
+  color: var(--text-tertiary);
+  background: rgb(255 255 255 / 0.06);
+}
+.howto__btn {
+  margin-left: auto;
+  height: 26px;
+  padding: 0 10px;
+}
+.kbd-code {
+  font: 500 11.5px var(--font-mono);
+  color: var(--text-primary);
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: rgb(255 255 255 / 0.07);
+}
+.link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: color 140ms;
+}
+.link-btn:hover {
+  color: var(--text-primary);
+}
+.link-btn--muted {
+  color: var(--text-tertiary);
+}
+.waiting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}
+.waiting__pulse {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--fill-inverse);
+}
+.waiting__pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--fill-inverse);
+  animation: ping 1.6s var(--ease-out) infinite;
+}
+@keyframes ping {
+  from {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(3);
+    opacity: 0;
+  }
+}
+.ext__done {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: rgb(255 255 255 / 0.04);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.spinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fill-inverse);
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 0.12);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bar__sheen,
   .cell--hot,
-  .skeleton {
+  .skeleton,
+  .waiting__pulse::after {
     animation: none;
   }
 }

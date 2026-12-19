@@ -1,5 +1,8 @@
 #[path = "cases/control.rs"]
 mod control;
+#[cfg(all(windows, feature = "desktop"))]
+#[path = "cases/extension.rs"]
+mod extension;
 #[path = "cases/recovery.rs"]
 mod recovery;
 #[path = "cases/resilience.rs"]

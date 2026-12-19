@@ -1,5 +1,5 @@
 import { useSyncExternalStore, useRef, useCallback } from "react";
-import type { Download, EngineEvent, Settings, Category } from "./types";
+import type { Download, EngineEvent, ExtensionStatus, Settings, Category } from "./types";
 
 export type SortKey = "newest" | "oldest" | "name" | "size" | "progress";
 export type FilterKey = "all" | "active" | "completed" | "attention" | Category;
@@ -22,6 +22,8 @@ export interface UiState {
   addPrefill: string;
   refreshId: string | null;
   settingsOpen: boolean;
+  extensionOpen: boolean;
+  extensionStatus: ExtensionStatus | null;
 }
 
 type Listener = () => void;
@@ -43,6 +45,8 @@ let state: UiState = {
   addPrefill: "",
   refreshId: null,
   settingsOpen: false,
+  extensionOpen: false,
+  extensionStatus: null,
 };
 const listeners = new Set<Listener>();
 

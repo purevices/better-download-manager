@@ -1,12 +1,38 @@
-use crate::{engine::*, platform};
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
+use crate::{engine::*, extension, platform};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tauri::{Manager, RunEvent, State, ipc::Channel, webview::PageLoadEvent};
 
 #[derive(Default)]
 struct Page(Arc<AtomicU64>);
+
+struct ExtBridge {
+    tracker: Arc<extension::ConnectionTracker>,
+    data_dir: parking_lot::Mutex<Option<PathBuf>>,
+}
+
+impl Default for ExtBridge {
+    fn default() -> Self {
+        Self {
+            tracker: Arc::new(extension::ConnectionTracker::new()),
+            data_dir: parking_lot::Mutex::new(None),
+        }
+    }
+}
+
+impl ExtBridge {
+    fn dir<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
+        if let Some(d) = self.data_dir.lock().clone() {
+            return Ok(d);
+        }
+        app.path().app_data_dir().map_err(|e| e.to_string())
+    }
+}
 
 #[tauri::command]
 async fn subscribe_events(
@@ -132,9 +158,71 @@ async fn get_wifi_info() -> Result<Option<WifiInfo>, String> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn get_extension_status<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    bridge: State<'_, ExtBridge>,
+) -> Result<extension::ExtensionStatus, String> {
+    let dir = bridge.dir(&app)?;
+    let tracker = bridge.tracker.clone();
+    tokio::task::spawn_blocking(move || extension::status(&dir, &tracker))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn setup_extension<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    bridge: State<'_, ExtBridge>,
+    custom_extension_ids: Option<Vec<String>>,
+) -> Result<extension::ExtensionStatus, String> {
+    let dir = bridge.dir(&app)?;
+    let tracker = bridge.tracker.clone();
+    tokio::task::spawn_blocking(move || extension::install(&dir, custom_extension_ids, &tracker))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn remove_extension_registration<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    bridge: State<'_, ExtBridge>,
+) -> Result<extension::ExtensionStatus, String> {
+    let dir = bridge.dir(&app)?;
+    let tracker = bridge.tracker.clone();
+    tokio::task::spawn_blocking(move || extension::uninstall(&dir, &tracker))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn open_extension_folder<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    bridge: State<'_, ExtBridge>,
+) -> Result<(), String> {
+    let dir = bridge.dir(&app)?;
+    let ext_dir = extension::extension_dir(&dir);
+    tokio::task::spawn_blocking(move || {
+        if !ext_dir.exists() {
+            extension::extract_extension_bundle(&dir)?;
+        }
+        platform::show_in_folder(&ext_dir)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn open_browser_extensions_page(browser: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || extension::open_extensions_page(&browser))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
         .manage(Page::default())
+        .manage(ExtBridge::default())
         .on_page_load(|webview, load| {
             if webview.label() == "main" && load.event() == PageLoadEvent::Started {
                 webview.state::<Page>().0.fetch_add(1, Ordering::AcqRel);
@@ -158,6 +246,11 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
             get_settings,
             update_settings,
             get_wifi_info,
+            get_extension_status,
+            setup_extension,
+            remove_extension_registration,
+            open_extension_folder,
+            open_browser_extensions_page,
         ])
 }
 
@@ -167,8 +260,28 @@ pub fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            let engine = tauri::async_runtime::block_on(async { Engine::open(data_dir) })
+            let engine = tauri::async_runtime::block_on(async { Engine::open(&data_dir) })
                 .map_err(std::io::Error::other)?;
+            *app.state::<ExtBridge>().data_dir.lock() = Some(data_dir);
+            let tracker = app.state::<ExtBridge>().tracker.clone();
+            #[cfg(windows)]
+            {
+                let handle = app.handle().clone();
+                let on_open_app = Arc::new(move || {
+                    if let Some(w) = handle.get_webview_window("main") {
+                        let _ = w.show();
+                        let _ = w.unminimize();
+                        let _ = w.set_focus();
+                    }
+                });
+                extension::start_pipe_server(
+                    engine.clone(),
+                    tracker,
+                    on_open_app,
+                    tauri::async_runtime::handle().inner().clone(),
+                );
+            }
+            let _ = tracker;
             app.manage(engine);
             Ok(())
         })

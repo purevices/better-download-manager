@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Better Download Manager</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="popup">
+      <!-- Top brand bar matching desktop TitleBar -->
+      <header class="titlebar">
+        <div class="brand">
+          <div class="brand__mark" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9.25" stroke-opacity="0.28" />
+              <circle cx="12" cy="12" r="9.25" pathLength="100" stroke-dasharray="70 100" transform="rotate(-90 12 12)" />
+              <path d="M12 7.6V16M8.9 12.9L12 16L15.1 12.9" />
+            </svg>
+          </div>
+          <span class="brand__name">Better Download Manager</span>
+        </div>
+        <button id="conn-pill" class="conn-pill" type="button" title="Connection status">
+          <span class="conn-dot"></span>
+          <span id="conn-label">Connecting</span>
+        </button>
+      </header>
+
+      <!-- Segmented tab bar -->
+      <div class="tabs-bar">
+        <div class="segmented" role="tablist" aria-label="Popup views">
+          <span id="tab-indicator" class="segmented__indicator" aria-hidden="true"></span>
+          <button id="tab-downloads" class="segmented__item is-active" role="tab" aria-selected="true" type="button">
+            Downloads
+            <span id="active-badge" class="count-pill hidden">0</span>
+          </button>
+          <button id="tab-capture" class="segmented__item" role="tab" aria-selected="false" type="button">
+            Capture
+          </button>
+        </div>
+
+        <button id="btn-open-app" class="icon-btn" type="button" title="Open Better Download Manager" aria-label="Open app">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 4h6v6" />
+            <path d="M20 4 11 13" />
+            <path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Offline / not installed notice -->
+      <section id="offline-banner" class="notice hidden" aria-live="polite">
+        <div class="notice__main">
+          <div id="offline-title" class="notice__title">Desktop app is offline</div>
+          <div id="offline-sub" class="notice__sub">Launch Better Download Manager to capture and accelerate downloads.</div>
+        </div>
+        <button id="btn-banner-action" class="btn btn--primary btn--sm" type="button">Open app</button>
+      </section>
+
+      <!-- View: Downloads -->
+      <main id="view-downloads" class="view">
+        <form id="add-form" class="add-row">
+          <input
+            id="url-input"
+            class="input"
+            type="url"
+            placeholder="Paste a download link…"
+            spellcheck="false"
+            autocomplete="off"
+          />
+          <button id="btn-add" class="btn btn--primary btn--icon" type="submit" title="Add download" aria-label="Add download">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+        </form>
+
+        <div id="download-list" class="list" role="list">
+          <div class="empty">
+            <div class="empty__mark">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9.25" stroke-opacity="0.22" />
+                <circle cx="12" cy="12" r="9.25" pathLength="100" stroke-dasharray="70 100" transform="rotate(-90 12 12)" />
+                <path d="M12 7.6V16M8.9 12.9L12 16L15.1 12.9" />
+              </svg>
+            </div>
+            <div class="empty__title">No downloads yet</div>
+            <div class="empty__sub">Downloads you start in your browser will show up here automatically.</div>
+          </div>
+        </div>
+      </main>
+
+      <!-- View: Capture settings -->
+      <main id="view-capture" class="view hidden">
+        <div class="card-list">
+          <div class="setting-row">
+            <div>
+              <div class="setting-row__title">Auto-capture downloads</div>
+              <div class="setting-row__sub">Intercept browser downloads and hand them to BDM.</div>
+            </div>
+            <button id="sw-auto" class="switch" role="switch" aria-checked="true" type="button" aria-label="Auto-capture downloads">
+              <span class="switch__thumb"></span>
+            </button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-row__title">Forward cookies &amp; Referer</div>
+              <div class="setting-row__sub">Prevents HTTP 403 errors on protected links.</div>
+            </div>
+            <button id="sw-cookies" class="switch" role="switch" aria-checked="true" type="button" aria-label="Forward cookies and Referer">
+              <span class="switch__thumb"></span>
+            </button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-row__title">Browser fallback</div>
+              <div class="setting-row__sub">Keep downloading in browser if the app is unreachable.</div>
+            </div>
+            <button id="sw-fallback" class="switch" role="switch" aria-checked="true" type="button" aria-label="Browser fallback">
+              <span class="switch__thumb"></span>
+            </button>
+          </div>
+          <div class="setting-row setting-row--stack">
+            <div>
+              <div class="setting-row__title">Minimum file size</div>
+              <div class="setting-row__sub">Let tiny files stay in the browser when size is known.</div>
+            </div>
+            <div id="min-size-seg" class="segmented segmented--sm segmented--full" role="radiogroup" aria-label="Minimum file size">
+              <button class="segmented__item" data-bytes="0" type="button">All</button>
+              <button class="segmented__item" data-bytes="1048576" type="button">1 MB</button>
+              <button class="segmented__item" data-bytes="10485760" type="button">10 MB</button>
+              <button class="segmented__item" data-bytes="52428800" type="button">50 MB</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section__head">
+            <span class="section__label">Skipped domains</span>
+            <button id="btn-skip-current" class="chip-btn hidden" type="button">Skip current site</button>
+          </div>
+          <form id="domain-form" class="domain-row">
+            <input id="domain-input" class="input input--sm" type="text" placeholder="example.com" spellcheck="false" />
+            <button class="btn btn--ghost btn--sm" type="submit">Add</button>
+          </form>
+          <div id="domain-list" class="tags"></div>
+        </div>
+
+        <div class="section id-card">
+          <div class="id-card__text">
+            <span class="section__label">Extension ID</span>
+            <code id="ext-id" class="id-card__code">—</code>
+          </div>
+          <button id="btn-copy-id" class="btn btn--ghost btn--sm" type="button">Copy</button>
+        </div>
+      </main>
+
+      <!-- Bottom status bar matching desktop StatusBar -->
+      <footer class="statusbar">
+        <div class="statusbar__left">
+          <span class="rate" title="Global download speed">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 5v14M6 13l6 6 6-6" />
+            </svg>
+            <span id="global-speed" class="num">0 B/s</span>
+          </span>
+          <span class="statusbar__div"></span>
+          <div id="speed-mode-seg" class="segmented segmented--xs" role="radiogroup" aria-label="Speed mode">
+            <button class="segmented__item" data-mode="low" type="button">Low</button>
+            <button class="segmented__item" data-mode="medium" type="button">Med</button>
+            <button class="segmented__item" data-mode="high" type="button">High</button>
+          </div>
+        </div>
+        <div class="statusbar__right">
+          <button id="btn-pause-all" class="icon-btn icon-btn--xs" type="button" title="Pause all" aria-label="Pause all">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="6.5" y="5" width="4" height="14" rx="1.2" />
+              <rect x="13.5" y="5" width="4" height="14" rx="1.2" />
+            </svg>
+          </button>
+          <button id="btn-resume-all" class="icon-btn icon-btn--xs" type="button" title="Resume all" aria-label="Resume all">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5.6v12.8a1 1 0 0 0 1.5.86l10.2-6.4a1 1 0 0 0 0-1.72L9.5 4.74A1 1 0 0 0 8 5.6Z" />
+            </svg>
+          </button>
+        </div>
+      </footer>
+
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

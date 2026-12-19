@@ -164,6 +164,7 @@ export function Toolbar() {
           checked={getState().detailOpen}
           onSelect={() => (close(), setState((s) => ({ detailOpen: !s.detailOpen })))}
         />
+        <MenuItem icon={<Icon.Globe size={15} />} label="Browser extension" onSelect={() => (close(), setState({ extensionOpen: true }))} />
         <MenuItem icon={<Icon.Settings size={15} />} label="Settings" hint="Ctrl+," onSelect={() => (close(), setState({ settingsOpen: true }))} />
       </Popover>
     </div>

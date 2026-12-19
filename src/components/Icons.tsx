@@ -159,6 +159,18 @@ export const Icon = {
       <path d="M3.5 14h17" />
     </Svg>
   ),
+  Globe: (p: P) => (
+    <Svg {...p}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.8 9.2h16.4M3.8 14.8h16.4" />
+      <ellipse cx="12" cy="12" rx="3.7" ry="8.5" />
+    </Svg>
+  ),
+  ArrowRight: (p: P) => (
+    <Svg {...p}>
+      <path d="M5 12h14M13 6l6 6-6 6" />
+    </Svg>
+  ),
   Minimize: (p: P) => (
     <Svg {...p} strokeWidth={1.2}>
       <path d="M6 12h12" />

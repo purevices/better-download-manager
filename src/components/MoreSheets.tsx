@@ -6,6 +6,7 @@ import { setState, useStore } from "../lib/store";
 import { actions } from "../lib/actions";
 import { getApi } from "../lib/api";
 import { formatBytes, hostOf, percent } from "../lib/format";
+import { refreshExtensionStatus } from "./ExtensionSheet";
 
 /** A download whose signed link expired (403/410): paste a fresh link, keep the progress. */
 export function RefreshSheet() {
@@ -92,8 +93,13 @@ const MB = 1024 * 1024;
 export function SettingsSheet() {
   const open = useStore((s) => s.settingsOpen);
   const st = useStore((s) => s.settings);
+  const ext = useStore((s) => s.extensionStatus);
   const [black, setBlack] = useState(() => readBlack());
   const close = () => setState({ settingsOpen: false });
+
+  useEffect(() => {
+    if (open) refreshExtensionStatus();
+  }, [open]);
 
   useEffect(() => {
     document.documentElement.dataset.black = String(black);
@@ -135,6 +141,29 @@ export function SettingsSheet() {
           </div>
 
           <div className="settings__list">
+            <SettingRow
+              title="Browser extension"
+              sub={
+                ext?.connected
+                  ? "Connected. Browser downloads open here."
+                  : ext?.installed
+                    ? "Connector installed, waiting for the extension."
+                    : "Catch downloads from Chrome, Edge, Brave, Vivaldi and Opera."
+              }
+            >
+              <Pressable
+                className={ext?.connected ? "btn btn--ghost btn--sm" : "btn btn--primary btn--sm"}
+                onClick={() => setState({ settingsOpen: false, extensionOpen: true })}
+              >
+                {ext?.connected ? (
+                  <>
+                    <span className="live-dot" aria-hidden="true" /> Manage
+                  </>
+                ) : (
+                  "Set up"
+                )}
+              </Pressable>
+            </SettingRow>
             <SettingRow title="Downloads at once" sub="How many files download in parallel; the rest wait in the queue.">
               <Segmented
                 label="Downloads at once"

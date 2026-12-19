@@ -8,6 +8,7 @@ import type {
   Download,
   DownloadDetail,
   EngineEvent,
+  ExtensionStatus,
   ProgressUpdate,
   Segment,
   Settings,
@@ -453,5 +454,59 @@ export function createMockApi(): EngineApi {
     async pickFolder(current) {
       return current ?? settings.downloadDir;
     },
+    async getExtensionStatus() {
+      return extStatus();
+    },
+    async setupExtension() {
+      await sleep(700);
+      ext.installed = true;
+      // Pretend the user loads the extension a few seconds later.
+      setTimeout(() => (ext.connectedAt = Date.now()), 5000);
+      return extStatus();
+    },
+    async removeExtensionRegistration() {
+      ext.installed = false;
+      ext.connectedAt = null;
+      return extStatus();
+    },
+    async openExtensionFolder() {},
+    async openBrowserExtensionsPage() {},
+  };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Preview hook: ?ext=installed|connected starts the setup sheet part-way through.
+const extParam = new URLSearchParams(globalThis.location?.search ?? "").get("ext");
+const ext: { installed: boolean; connectedAt: number | null } = {
+  installed: extParam === "installed" || extParam === "connected",
+  connectedAt: extParam === "connected" ? Date.now() : null,
+};
+
+function extStatus(): ExtensionStatus {
+  const browsers: [string, string, boolean][] = [
+    ["chrome", "Chrome", true],
+    ["edge", "Edge", true],
+    ["brave", "Brave", false],
+    ["vivaldi", "Vivaldi", false],
+    ["opera", "Opera", false],
+  ];
+  return {
+    installed: ext.installed,
+    connected: ext.installed && ext.connectedAt != null,
+    lastSeenMs: ext.connectedAt,
+    lastExtensionId: ext.connectedAt ? "obiabnhgpjjgdpiihpedpiedoockglmi" : null,
+    extensionDir: "C:\\Users\\you\\AppData\\Roaming\\dev.bdm.app\\extension",
+    manifestPath: "C:\\Users\\you\\AppData\\Roaming\\dev.bdm.app\\native-host\\dev.bdm.app.json",
+    extensionId: "obiabnhgpjjgdpiihpedpiedoockglmi",
+    customExtensionIds: [],
+    hostName: "dev.bdm.app",
+    browsers: browsers.map(([key, name, detected]) => ({
+      key,
+      name,
+      detected,
+      registered: ext.installed,
+      extensionsUrl: `${key}://extensions`,
+    })),
   };
 }

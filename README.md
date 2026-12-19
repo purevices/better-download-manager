@@ -7,6 +7,8 @@
   &nbsp;·&nbsp;
   <a href="#highlights">Highlights</a>
   &nbsp;·&nbsp;
+  <a href="#browser-extension">Extension</a>
+  &nbsp;·&nbsp;
   <a href="#how-fast-is-it">Speed</a>
   &nbsp;·&nbsp;
   <a href="#build-from-source">Build</a>
@@ -66,6 +68,21 @@ Get-FileHash .\BetterDownloadManager-*-setup-x64.exe -Algorithm SHA256
   <img src="assets/screenshot-progress.png" width="49%" alt="Progress tab with the piece map and speed graph">
   <img src="assets/screenshot-add.png" width="49%" alt="Add download sheet">
 </p>
+
+## Browser extension
+
+The app comes with an extension for Chrome, Edge, Brave, Vivaldi and Opera. Once it's connected, downloads you start in the browser go to Better Download Manager instead, along with the site's cookies and referrer, so links that need you to be signed in still work. If the app is closed, the extension opens it.
+
+To connect it, open **Settings → Browser extension** (the app also offers this on first launch) and follow the three steps. The app installs a small connector, shows you where to load the extension, and confirms when your browser says hello. It needs no admin rights and opens no network ports: the browser and the app talk over Chromium native messaging and a private Windows pipe.
+
+The toolbar popup looks and works like the app. It shows live progress, pause and resume, speed modes, and lets you skip sites or let small files stay in the browser.
+
+<p align="center">
+  <img src="assets/screenshot-extension-setup.png" width="62%" alt="Connect your browser sheet with three setup steps">
+  <img src="assets/screenshot-extension-popup.png" width="30%" alt="Extension popup with downloads in progress">
+</p>
+
+Until the extension is on the Chrome Web Store, it's loaded with *Developer mode → Load unpacked*. The setup sheet walks you through it.
 
 ## How fast is it?
 
@@ -136,7 +153,8 @@ cargo test --test downloads real_download -- --ignored --nocapture   # the real-
 ## Roadmap
 
 - [x] Segmented engine, queue, resume, link refresh, Wi-Fi diagnostics
-- [ ] Browser extension to catch downloads from Chrome, Edge and Firefox
+- [x] Browser extension for Chrome, Edge, Brave, Vivaldi and Opera
+- [ ] Extension on the Chrome Web Store and Edge Add-ons, and a Firefox version
 - [ ] Code-signed builds and auto-update
 - [ ] Scheduler (start and stop at set times)
 - [ ] HLS/DASH video streams
