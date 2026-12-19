@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/purevices/better-download-manager/releases/latest"><b>Download for Windows</b></a>
   &nbsp;·&nbsp;
-  <a href="assets/trailer.mp4">Trailer</a>
+  <a href="https://cdn.jsdelivr.net/gh/purevices/better-download-manager@main/assets/trailer.mp4">Trailer</a>
   &nbsp;·&nbsp;
   <a href="#highlights">Highlights</a>
   &nbsp;·&nbsp;
@@ -27,7 +27,7 @@
 Better Download Manager is a free, open-source download manager for Windows. It keeps the layout of Free Download Manager that people already know, with a list on top and details below. Underneath is a Rust engine that splits downloads across connections, recovers from stalls on its own, and resumes safely after a crash or an expired link. The interface is black and white, with spring animations in the style of iOS. There are no ads, no accounts and no bundled extras.
 
 <p align="center">
-  <a href="assets/trailer.mp4"><img src="assets/trailer-poster.png" width="100%" alt="Watch the Better Download Manager trailer (29 seconds)"></a>
+  <a href="https://cdn.jsdelivr.net/gh/purevices/better-download-manager@main/assets/trailer.mp4"><img src="assets/trailer-poster.png" width="100%" alt="Watch the Better Download Manager trailer (29 seconds)"></a>
 </p>
 
 ## Download
