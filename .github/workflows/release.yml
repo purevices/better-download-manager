@@ -1,0 +1,155 @@
+# Builds a release from source on GitHub-hosted runners, signs it through
+# SignPath Foundation and attaches it to a draft GitHub release.
+# Setup steps are in packaging/signpath/README.md.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, such as v0.3.2
+        required: true
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check SignPath settings
+        shell: pwsh
+        run: |
+          if (-not "${{ vars.SIGNPATH_ORGANIZATION_ID }}") {
+            throw "Set the SIGNPATH_ORGANIZATION_ID repository variable and SIGNPATH_API_TOKEN secret first. See packaging/signpath/README.md."
+          }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check the tag matches the version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -ne $env:TAG) { throw "Tag $env:TAG does not match package.json version $version." }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - run: npm ci
+
+      # 1. Build the application without installers, then sign it.
+      - run: npx tauri build --ci --no-bundle
+      - name: Collect the application
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force unsigned-app | Out-Null
+          Copy-Item src-tauri/target/release/better-download-manager.exe unsigned-app/
+      - uses: actions/upload-artifact@v4
+        id: upload-app
+        with:
+          name: unsigned-app
+          path: unsigned-app/
+          if-no-files-found: error
+      - uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'better-download-manager' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.upload-app.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-app
+
+      # 2. Put the signed application back and build the installers around it.
+      - name: Use the signed application
+        shell: pwsh
+        run: |
+          $exe = "signed-app/better-download-manager.exe"
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne "Valid") { throw "The signed application is not valid: $($sig.StatusMessage)" }
+          Copy-Item $exe src-tauri/target/release/better-download-manager.exe -Force
+      - run: npx tauri bundle --ci --bundles nsis,msi
+      - name: Collect the installers
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          New-Item -ItemType Directory -Force unsigned-installers | Out-Null
+          Copy-Item "src-tauri/target/release/bundle/nsis/*_${v}_x64-setup.exe" unsigned-installers/setup.exe
+          Copy-Item "src-tauri/target/release/bundle/msi/*_${v}_x64_*.msi" unsigned-installers/installer.msi
+      - uses: actions/upload-artifact@v4
+        id: upload-installers
+        with:
+          name: unsigned-installers
+          path: unsigned-installers/
+          if-no-files-found: error
+      - uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'better-download-manager' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: installers
+          github-artifact-id: ${{ steps.upload-installers.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-installers
+
+      # 3. Stage, checksum and upload everything.
+      - run: npm run package:extensions
+      - name: Stage the release
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          $p = "BetterDownloadManager-$v"
+          $out = "dist-release/$v/x64"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item signed-app/better-download-manager.exe "$out/$p-portable-x64.exe"
+          Copy-Item signed-installers/setup.exe "$out/$p-setup-x64.exe"
+          Copy-Item signed-installers/installer.msi "$out/$p-x64.msi"
+          foreach ($f in Get-ChildItem $out -File) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            if ($sig.Status -ne "Valid") { throw "$($f.Name) is not signed: $($sig.StatusMessage)" }
+            "$($f.Name): $($sig.SignerCertificate.Subject)"
+          }
+          node packaging/metadata.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-release
+          path: |
+            dist-release/*/x64/*
+            dist-release/*/extensions/*.zip
+            dist-release/*/SHA256SUMS.txt
+            dist-release/*/winget
+          if-no-files-found: error
+
+  draft-release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-release
+          path: release
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=$(find release -type f \( -path '*/x64/*' -o -path '*/extensions/*' -o -name SHA256SUMS.txt \))
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" $files --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" $files --draft --generate-notes \
+              --title "Better Download Manager ${TAG#v}" --repo "$GITHUB_REPOSITORY"
+          fi

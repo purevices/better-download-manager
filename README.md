@@ -42,7 +42,7 @@ In 0.3.1, clicking the sort, filter or main menu button a second time closes its
 | `BetterDownloadManager-<version>-x64.msi` | You deploy software with Group Policy or Intune. |
 | `BetterDownloadManager-<version>-portable-x64.exe` | You don't want to install anything. Keep the portable filename and put the EXE in a writable folder. The profile lives in `data` beside it. |
 
-Development builds are unsigned unless the release owner supplies signing credentials. Check the source and compare the file’s SHA-256 with the checksum list for that build. Unsigned and portable builds use manual updates.
+Release builds are signed through SignPath Foundation once the project's signing is approved. Until then, and for development builds, Windows may show a SmartScreen warning. Compare the file’s SHA-256 with the `SHA256SUMS.txt` list for that release. See the [code signing policy](docs/code-signing-policy.md). Portable builds use manual updates.
 
 ```powershell
 Get-FileHash .\BetterDownloadManager-*-setup-x64.exe -Algorithm SHA256
@@ -190,6 +190,10 @@ cargo test --test downloads real_download -- --ignored --nocapture   # the real-
 See [release preparation](packaging/README.md) for signing requirements and local checks.
 
 Ideas and bug reports are welcome in [Issues](https://github.com/purevices/better-download-manager/issues).
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). Read the full [code signing policy](docs/code-signing-policy.md), including the team roles and privacy policy.
 
 ## License
 

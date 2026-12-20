@@ -16,6 +16,8 @@ The staging directory is `dist-release/<version>`. The x64 output includes NSIS,
 
 ## Production signing
 
+Public releases are signed for free through SignPath Foundation by `.github/workflows/release.yml`. See [signpath/README.md](signpath/README.md) for the one-time setup. The steps below are for signing with your own certificate instead.
+
 In a trusted release environment, supply `BDM_SIGN_COMMAND` with a Windows signer command containing `%1` for the path, `TAURI_SIGNING_PRIVATE_KEY` for updater signing, its password if required, and the corresponding `BDM_UPDATER_PUBLIC_KEY`. Keep credentials outside the repository. Pass `-Signed` to the build script. The script checks Windows signatures on the EXE and installers. The metadata step takes the NSIS updater signatures and checks their version comments. Keep signed and unsigned output in separate staging directories.
 
 Generate checksums after collecting each architecture and extension ZIP. Only signed artifacts produce `latest.json`. Test a real upgrade from the previous signed version before publishing the manifest. The WinGet manifest references the intended public release URLs. Local validation checks the schema and does not submit it.
