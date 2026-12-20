@@ -2,12 +2,15 @@
   "name": "better-download-manager",
   "private": true,
   "license": "MIT",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "package:extensions": "powershell -NoProfile -File packaging/extensions.ps1",
+    "test:ui": "npm run build && playwright test",
+    "test:extension": "node --test tests/extension.test.mjs",
     "typecheck": "tsc -b --noEmit",
     "tauri": "tauri"
   },
@@ -23,6 +26,8 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
     "@tauri-apps/cli": "^2.13.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

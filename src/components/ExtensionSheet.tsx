@@ -1,9 +1,10 @@
+import { locale, tr } from "../lib/appearance";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Sheet } from "./Sheet";
 import { Pressable, Segmented } from "./Controls";
 import { Icon } from "./Icons";
-import { getState, setState, useStore } from "../lib/store";
+import { modalOpen, setState, useStore } from "../lib/store";
 import { toast } from "../lib/actions";
 import { getApi } from "../lib/api";
 import { spring } from "../lib/motion";
@@ -29,22 +30,21 @@ export async function maybePromptExtensionSetup() {
     return;
   }
   const status = await refreshExtensionStatus();
-  if (!status || status.installed) return;
+  if (!status || status.installed || modalOpen()) return;
   try {
     localStorage.setItem(PROMPTED_KEY, "1");
   } catch {
     /* ignore */
   }
-  const s = getState();
-  if (!s.addOpen && !s.settingsOpen && !s.refreshId) setState({ extensionOpen: true });
+  setState({ extensionOpen: true });
 }
 
 async function copy(text: string, what: string) {
   try {
     await navigator.clipboard.writeText(text);
-    toast({ title: `${what} copied`, kind: "info" });
+    toast({ title: tr("{item} copied", { item: what }), kind: "info" });
   } catch {
-    toast({ title: `Couldn't copy the ${what.toLowerCase()}`, kind: "error" });
+    toast({ title: tr("Couldn’t copy {item}", { item: what }), kind: "error" });
   }
 }
 
@@ -70,6 +70,8 @@ export function ExtensionSheet() {
   }, [status]);
   const current = browsers.find((b) => b.key === browser) ?? browsers[0];
 
+  const firefox = current?.key === "firefox";
+  const folder = firefox ? status?.firefoxDir : status?.extensionDir;
   const installed = !!status?.installed;
   const connected = !!status?.connected;
   const active = !installed ? 1 : !connected ? 2 : 3;
@@ -80,7 +82,7 @@ export function ExtensionSheet() {
       const next = await (await getApi()).setupExtension();
       setState({ extensionStatus: next });
     } catch (e) {
-      toast({ title: "Setup failed", body: String(e), kind: "error" });
+      toast({ title: tr("Setup failed"), body: String(e), kind: "error" });
     } finally {
       setBusy(false);
     }
@@ -91,7 +93,7 @@ export function ExtensionSheet() {
     try {
       await (await getApi()).openBrowserExtensionsPage(current.key);
     } catch {
-      copy(current.extensionsUrl, "Address");
+      copy(current.extensionsUrl, tr("Address"));
     }
   };
 
@@ -99,14 +101,14 @@ export function ExtensionSheet() {
     try {
       const next = await (await getApi()).removeExtensionRegistration();
       setState({ extensionStatus: next });
-      toast({ title: "Browser connector removed", body: "Remove the extension from your browser too.", kind: "info" });
+      toast({ title: tr("Browser connector removed"), body: tr("Remove the extension from your browser too."), kind: "info" });
     } catch (e) {
-      toast({ title: "Couldn't remove the connector", body: String(e), kind: "error" });
+      toast({ title: tr("Couldn't remove the connector"), body: String(e), kind: "error" });
     }
   };
 
   return (
-    <Sheet open={open} onClose={close} width={540} label="Connect your browser">
+    <Sheet open={open} onClose={close} width={540} label={tr("Connect your browser")}>
       <div className="add ext">
         <div className="sheet__header ext__header">
           <div className="ext__hero">
@@ -114,27 +116,26 @@ export function ExtensionSheet() {
               <Icon.Logo size={26} />
             </div>
             <div>
-              <div className="sheet__title">Connect your browser</div>
+              <div className="sheet__title">{tr("Connect your browser")}</div>
               <div className="ext__lede">
-                Send downloads from your browser straight here, with the cookies and referrer the site expects.
+                {tr("Send downloads from your browser straight here, with the cookies and referrer the site expects.")}
               </div>
             </div>
           </div>
-          <button type="button" className="icon-btn" onClick={close} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={close} aria-label={tr("Close")}>
             <Icon.X size={15} />
           </button>
         </div>
 
         <ol className="steps">
-          <Step n={1} state={installed ? "done" : "active"} title="Install the connector" doneTitle="Connector installed">
+          <Step n={1} state={installed ? "done" : "active"} title={tr("Install the connector")} doneTitle={tr("Connector installed")}>
             <p className="hint">
-              Lets {browserList(status)} talk to this app. It only needs your user account, not admin rights, and opens no network
-              ports.
+              {tr("Lets")} {browserList(status)} {tr("connect to this app without administrator privileges or opening a network port.")}
             </p>
             <div className="steps__actions">
               <Pressable className="btn btn--primary btn--sm" onClick={install} disabled={busy}>
                 {busy ? <span className="spinner" aria-hidden="true" /> : <Icon.Down size={14} />}
-                {busy ? "Installing" : "Install"}
+                {busy ? tr("Installing") : tr("Install")}
               </Pressable>
             </div>
           </Step>
@@ -142,12 +143,12 @@ export function ExtensionSheet() {
           <Step
             n={2}
             state={connected ? "done" : active === 2 ? "active" : "todo"}
-            title="Add the extension to your browser"
-            doneTitle={`Extension added`}
+            title={tr("Add the extension to your browser")}
+            doneTitle={tr("Extension added")}
           >
             {browsers.length > 1 && current && (
               <Segmented
-                label="Browser"
+                label={tr("Browser")}
                 size="sm"
                 value={current.key}
                 onChange={setBrowser}
@@ -158,42 +159,42 @@ export function ExtensionSheet() {
               <li>
                 <span className="howto__n">1</span>
                 <span>
-                  Open <code className="kbd-code">{current?.extensionsUrl ?? "chrome://extensions"}</code>
+                  {tr("Open")} <code className="kbd-code">{current?.extensionsUrl ?? "chrome://extensions"}</code>
                 </span>
                 <Pressable className="btn btn--ghost btn--sm howto__btn" onClick={openPage}>
-                  Open <Icon.ArrowRight size={13} />
+                  {tr("Open")} <Icon.ArrowRight size={13} />
                 </Pressable>
               </li>
               <li>
                 <span className="howto__n">2</span>
                 <span>
-                  Turn on <strong>Developer mode</strong>
+                  {firefox ? <>{tr("Choose")} <strong>{tr("Load Temporary Add-on")}</strong></> : <>{tr("Turn on")} <strong>{tr("Developer mode")}</strong></>}
                 </span>
               </li>
               <li>
                 <span className="howto__n">3</span>
                 <span>
-                  Click <strong>Load unpacked</strong> and choose the extension folder
+                  {firefox ? <>{tr("Select")} <strong>manifest.json</strong> {tr("in this folder. Reload it after restarting Firefox.")}</> : <>{tr("Click")} <strong>{tr("Load unpacked")}</strong> {tr("and choose the extension folder")}</>}
                 </span>
                 <Pressable
                   className="btn btn--ghost btn--sm howto__btn"
-                  onClick={() => status && copy(status.extensionDir, "Folder path")}
-                  title={status?.extensionDir}
+                  onClick={() => folder && copy(folder, tr("Folder path"))}
+                  title={folder}
                 >
-                  <Icon.Copy size={13} /> Copy path
+                  <Icon.Copy size={13} /> {tr("Copy path")}
                 </Pressable>
               </li>
             </ol>
-            <button type="button" className="link-btn" onClick={async () => (await getApi()).openExtensionFolder()}>
-              <Icon.Folder size={13} /> Show the folder
+            <button type="button" className="link-btn" onClick={async () => (await getApi()).openExtensionFolder(firefox)}>
+              <Icon.Folder size={13} /> {tr("Show the folder")}
             </button>
           </Step>
 
-          <Step n={3} state={connected ? "done" : installed ? "active" : "todo"} title="Waiting for the extension" doneTitle="Connected" last>
+          <Step n={3} state={connected ? "done" : installed ? "active" : "todo"} title={tr("Waiting for the extension")} doneTitle={tr("Connected")} last>
             {!connected && (
               <div className="waiting">
                 <span className="waiting__pulse" aria-hidden="true" />
-                This step finishes on its own once the extension loads.
+                {tr("This step finishes on its own once the extension loads.")}
               </div>
             )}
           </Step>
@@ -208,8 +209,7 @@ export function ExtensionSheet() {
               exit={{ opacity: 0 }}
               transition={spring.smooth}
             >
-              Downloads you start in your browser now open here. Click the toolbar icon in your browser to see progress without
-              leaving the page.
+              {tr("Downloads you start in your browser now open here. Click the toolbar icon in your browser to see progress without leaving the page.")}
             </motion.div>
           )}
         </AnimatePresence>
@@ -218,13 +218,13 @@ export function ExtensionSheet() {
           <div>
             {installed && (
               <button type="button" className="link-btn link-btn--muted" onClick={remove}>
-                Remove connector
+                {tr("Remove connector")}
               </button>
             )}
           </div>
           <div className="sheet__actions">
             <Pressable className={connected ? "btn btn--primary" : "btn btn--ghost"} onClick={close}>
-              {connected ? "Done" : "Not now"}
+              {connected ? tr("Done") : tr("Not now")}
             </Pressable>
           </div>
         </div>
@@ -235,9 +235,9 @@ export function ExtensionSheet() {
 
 function browserList(status: ExtensionStatus | null): string {
   const names = (status?.browsers ?? []).filter((b) => b.detected).map((b) => b.name);
-  if (!names.length) return "Chrome, Edge, Brave, Vivaldi and Opera";
+  if (!names.length) return tr("Chrome, Edge, Firefox, Brave, Vivaldi and Opera");
   if (names.length === 1) return names[0];
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return new Intl.ListFormat(locale()).format(names);
 }
 
 type StepState = "todo" | "active" | "done";

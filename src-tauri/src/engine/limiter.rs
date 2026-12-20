@@ -73,30 +73,49 @@ impl Limiter {
         });
     }
 
+    #[cfg(feature = "torrents")]
+    pub fn rate(&self) -> u64 {
+        self.rate.load(Ordering::Acquire)
+    }
+
     pub fn enabled(&self) -> bool {
         self.rate.load(Ordering::Relaxed) != 0
     }
 
-    // Never reserve more than 50 ms at once, to share fairly between sockets.
-    pub async fn grant(&self, wanted: usize) -> usize {
-        if !self.enabled() {
+    // Limit one write by both budgets. A small global limit should release
+    // bytes immediately, even if the file budget allows much larger writes.
+    pub async fn grant(&self, file: &Self, wanted: usize) -> usize {
+        if !self.enabled() && !file.enabled() {
             return wanted;
         }
-        let mut rx = self.bucket.subscribe();
+        let mut global_changes = self.bucket.subscribe();
+        let mut file_changes = file.bucket.subscribe();
         loop {
-            let bucket = rx.borrow_and_update().clone();
-            if bucket.rate == 0 {
+            let global = global_changes.borrow_and_update().clone();
+            let local = file_changes.borrow_and_update().clone();
+            let Some(rate) = [global.rate, local.rate]
+                .into_iter()
+                .filter(|r| *r > 0)
+                .min()
+            else {
                 return wanted;
-            }
-            let size = wanted.min((bucket.rate / 20).clamp(1, 64 * 1024) as usize);
+            };
+            // Reserve no more than 50 ms at once to share fairly between sockets.
+            let size = wanted.min((rate / 20).clamp(1, 64 * 1024) as usize);
+            let take = |rate| if rate == 0 { 0 } else { size as u32 };
             tokio::select! {
-                permit = bucket.tokens.acquire_many(size as u32) => {
-                    if let Ok(permit) = permit {
-                        permit.forget();
+                permits = async { tokio::try_join!(
+                    global.tokens.acquire_many(take(global.rate)),
+                    local.tokens.acquire_many(take(local.rate))
+                ) } => {
+                    if let Ok((global, local)) = permits {
+                        global.forget();
+                        local.forget();
                         return size;
                     }
                 }
-                _ = rx.changed() => {}
+                _ = global_changes.changed() => {}
+                _ = file_changes.changed() => {}
             }
         }
     }
@@ -144,6 +163,35 @@ impl Capacity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn mixed_limits_use_the_smaller_quantum_and_wake_on_either_change() {
+        let global = Limiter::new();
+        let file = Limiter::new();
+        global.set(100);
+        file.set(4 * 1024 * 1024);
+        let first = tokio::time::timeout(Duration::from_secs(1), global.grant(&file, 65536))
+            .await
+            .unwrap();
+        assert_eq!(first, 5);
+        global.set(1);
+        let waiting = global.grant(&file, 65536);
+        tokio::pin!(waiting);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut waiting)
+                .await
+                .is_err()
+        );
+        global.set(0);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_millis(500), waiting)
+                .await
+                .unwrap(),
+            65536
+        );
+        file.set(0);
+        assert_eq!(global.grant(&file, 529).await, 529);
+    }
 
     #[test]
     fn relative_modes_also_respect_the_hard_cap() {

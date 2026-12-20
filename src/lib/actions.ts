@@ -1,3 +1,4 @@
+import { tr } from "./appearance";
 import { getApi } from "./api";
 import { getState, setState } from "./store";
 import type { Download, Priority, Settings } from "./types";
@@ -35,9 +36,35 @@ async function run<T>(p: Promise<T>): Promise<T | undefined> {
   try {
     return await p;
   } catch (e) {
-    toast({ kind: "error", title: "Something went wrong", body: String(e instanceof Error ? e.message : e) });
+    toast({ kind: "error", title: tr("Something went wrong"), body: String(e instanceof Error ? e.message : e) });
     return undefined;
   }
+}
+
+// Serialize full-settings writes. Merge a later optimistic patch onto the
+// last acknowledged snapshot even if an earlier update was rejected.
+const pending: Partial<Settings>[] = [];
+let writes = Promise.resolve();
+let acknowledged: Settings | null = null;
+
+export function syncSettings(settings: Settings) {
+  acknowledged = settings;
+  setState({ settings: pending.reduce<Settings>((value, delta) => ({ ...value, ...delta }), settings) });
+}
+
+function updateSettings(patch: Partial<Settings>): Promise<void> {
+  const current = getState().settings;
+  if (!current) return Promise.resolve();
+  if (!pending.length) acknowledged = current;
+  pending.push(patch);
+  setState({ settings: { ...current, ...patch } });
+  writes = writes.then(async () => {
+    const saved = await run(getApi().then((api) => api.updateSettings({ ...acknowledged!, ...patch })));
+    if (saved) acknowledged = saved;
+    pending.shift();
+    setState({ settings: pending.reduce<Settings>((value, delta) => ({ ...value, ...delta }), acknowledged!) });
+  });
+  return writes;
 }
 
 // ---- download actions -------------------------------------------------------------
@@ -54,7 +81,7 @@ export const actions = {
     await run((await getApi()).resume(id));
   },
   async toggle(d: Download) {
-    if (d.status === "downloading" || d.status === "queued" || d.status === "probing") return actions.pause(d.id);
+    if (d.status === "downloading" || d.status === "queued" || d.status === "probing" || d.status === "verifying") return actions.pause(d.id);
     if (d.status === "completed") return actions.open(d.id);
     return actions.resume(d.id);
   },
@@ -90,33 +117,45 @@ export const actions = {
     await run((await getApi()).setPriority(id, p));
   },
   async refreshUrl(id: string, url: string) {
-    const r = await run((await getApi()).refreshUrl(id, url));
-    return r !== undefined;
+    return (await run((await getApi()).refreshUrl(id, url).then(() => true))) === true;
   },
   async copyLink(id: string) {
     const d = getState().downloads[id];
     if (!d) return;
     try {
       await navigator.clipboard.writeText(d.url);
-      toast({ kind: "info", title: "Link copied" }, 1800);
+      toast({ kind: "info", title: tr("Link copied") }, 1800);
     } catch {
       /* clipboard may be unavailable */
     }
   },
-  async updateSettings(patch: Partial<Settings>) {
-    const cur = getState().settings;
-    if (!cur) return;
-    const next = { ...cur, ...patch };
-    setState({ settings: next }); // optimistic
-    const saved = await run((await getApi()).updateSettings(next));
-    if (saved) setState({ settings: saved });
-    else setState({ settings: cur });
-  },
+  updateSettings,
   openAdd(prefill = "") {
     setState({ addOpen: true, addPrefill: prefill });
   },
 };
 
 export function looksLikeUrl(text: string): boolean {
-  return /^(https?|ftp|magnet):/i.test(text.trim());
+  if (!/^https?:\/\/\S+$/i.test(text)) return false;
+  try {
+    const url = new URL(text);
+    return !!url.hostname && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export function isMagnet(text: string): boolean {
+  if (!/^magnet:\?\S+$/i.test(text)) return false;
+  try {
+    return new URL(text).searchParams.getAll("xt").some((value) =>
+      /^urn:btih:(?:[a-f0-9]{40}|[a-z2-7]{32})$/i.test(value)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function parseUrls(text: string, magnets = false): string[] {
+  return text.trim().split(/\s+/).filter((url) => looksLikeUrl(url) || (magnets && isMagnet(url)));
 }

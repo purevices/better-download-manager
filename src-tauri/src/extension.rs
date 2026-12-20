@@ -11,6 +11,8 @@
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+#[cfg(all(feature = "desktop", windows))]
+use std::sync::Arc;
 use std::{
     fs,
     io::{self, Read, Write},
@@ -18,27 +20,52 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
-#[cfg(all(feature = "desktop", windows))]
-use std::sync::Arc;
 
+pub const FIREFOX_ID: &str = "better-download-manager@purevices.dev";
+const FIREFOX_MANIFEST: &[u8] = include_bytes!("../../packaging/firefox/manifest.json");
 pub const HOST_NAME: &str = "dev.bdm.app";
 pub const EXTENSION_ID: &str = "obiabnhgpjjgdpiihpedpiedoockglmi";
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const CONNECTED_WINDOW_MS: u64 = 45_000;
 
 const BUNDLED_FILES: &[(&str, &[u8])] = &[
-    ("manifest.json", include_bytes!("../../extension/manifest.json")),
-    ("background.js", include_bytes!("../../extension/background.js")),
+    (
+        "manifest.json",
+        include_bytes!("../../extension/manifest.json"),
+    ),
+    ("bypass.js", include_bytes!("../../extension/bypass.js")),
+    (
+        "background.js",
+        include_bytes!("../../extension/background.js"),
+    ),
     ("popup.html", include_bytes!("../../extension/popup.html")),
     ("popup.css", include_bytes!("../../extension/popup.css")),
     ("popup.js", include_bytes!("../../extension/popup.js")),
-    ("icons/icon16.png", include_bytes!("../../extension/icons/icon16.png")),
-    ("icons/icon32.png", include_bytes!("../../extension/icons/icon32.png")),
-    ("icons/icon48.png", include_bytes!("../../extension/icons/icon48.png")),
-    ("icons/icon128.png", include_bytes!("../../extension/icons/icon128.png")),
-    ("fonts/inter-latin.woff2", include_bytes!("../../extension/fonts/inter-latin.woff2")),
-    ("fonts/geist-mono-latin.woff2", include_bytes!("../../extension/fonts/geist-mono-latin.woff2")),
+    (
+        "icons/icon16.png",
+        include_bytes!("../../extension/icons/icon16.png"),
+    ),
+    (
+        "icons/icon32.png",
+        include_bytes!("../../extension/icons/icon32.png"),
+    ),
+    (
+        "icons/icon48.png",
+        include_bytes!("../../extension/icons/icon48.png"),
+    ),
+    (
+        "icons/icon128.png",
+        include_bytes!("../../extension/icons/icon128.png"),
+    ),
+    (
+        "fonts/inter-latin.woff2",
+        include_bytes!("../../extension/fonts/inter-latin.woff2"),
+    ),
+    (
+        "fonts/geist-mono-latin.woff2",
+        include_bytes!("../../extension/fonts/geist-mono-latin.woff2"),
+    ),
 ];
 
 /// (key, display name, NativeMessagingHosts registry key, extensions page, executable).
@@ -73,6 +100,13 @@ const BROWSERS: &[(&str, &str, &str, &str, &str)] = &[
         "vivaldi.exe",
     ),
     (
+        "firefox",
+        "Firefox",
+        r"Software\Mozilla\NativeMessagingHosts\dev.bdm.app",
+        "about:debugging#/runtime/this-firefox",
+        "firefox.exe",
+    ),
+    (
         "opera",
         "Opera",
         r"Software\Opera Software\Opera Stable\NativeMessagingHosts\dev.bdm.app",
@@ -101,6 +135,7 @@ pub struct ExtensionStatus {
     pub last_extension_id: Option<String>,
     pub extension_dir: String,
     pub manifest_path: String,
+    pub firefox_dir: String,
     pub extension_id: String,
     pub custom_extension_ids: Vec<String>,
     pub host_name: String,
@@ -152,11 +187,21 @@ impl NativeResponse {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub struct FormTransfer {
+    token: String,
+    name: String,
+    received: u64,
+    total: u64,
+    status: String,
+}
+
 #[derive(Default)]
 pub struct ConnectionTracker {
     last_seen_ms: AtomicU64,
     last_extension_id: Mutex<Option<String>>,
     global_down_bps: AtomicU64,
+    forms: Mutex<Vec<(u64, FormTransfer)>>,
 }
 
 impl ConnectionTracker {
@@ -167,7 +212,7 @@ impl ConnectionTracker {
     pub fn record_seen(&self, extension_id: Option<&str>) {
         self.last_seen_ms.store(now_ms(), Ordering::Release);
         if let Some(id) = extension_id
-            && is_valid_extension_id(id)
+            && (is_valid_extension_id(id) || id == FIREFOX_ID)
         {
             *self.last_extension_id.lock() = Some(id.to_owned());
         }
@@ -179,6 +224,31 @@ impl ConnectionTracker {
 
     pub fn global_down_bps(&self) -> u64 {
         self.global_down_bps.load(Ordering::Acquire)
+    }
+
+    pub fn forms(&self) -> Vec<FormTransfer> {
+        let mut list = self.forms.lock();
+        list.retain(|(time, _)| now_ms().saturating_sub(*time) < 15_000);
+        list.iter().map(|(_, item)| item.clone()).collect()
+    }
+
+    #[cfg(all(feature = "desktop", windows))]
+    fn update_form(&self, mut item: FormTransfer) -> Result<(), String> {
+        if !matches!(
+            item.status.as_str(),
+            "in_progress" | "paused" | "complete" | "interrupted"
+        ) || uuid::Uuid::parse_str(&item.token).is_err()
+        {
+            return Err("Invalid browser transfer.".into());
+        }
+        item.name = item.name.chars().take(240).collect();
+        let mut list = self.forms.lock();
+        list.retain(|(_, old)| old.token != item.token);
+        if list.len() >= 32 {
+            list.remove(0);
+        }
+        list.push((now_ms(), item));
+        Ok(())
     }
 
     pub fn snapshot(&self) -> (bool, Option<u64>, Option<String>) {
@@ -203,6 +273,19 @@ pub fn extension_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("extension")
 }
 
+pub fn firefox_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("extension-firefox")
+}
+
+#[cfg(windows)]
+fn browser_manifest(data_dir: &Path, browser: &str) -> PathBuf {
+    if browser == "firefox" {
+        host_dir(data_dir).join("firefox.json")
+    } else {
+        manifest_path(data_dir)
+    }
+}
+
 pub fn host_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("native-host")
 }
@@ -223,9 +306,11 @@ fn legacy_launcher_path(data_dir: &Path) -> PathBuf {
 /// Chromium starts a native host with the caller's origin as the first argument,
 /// e.g. `chrome-extension://<id>/ --parent-window=0`.
 pub fn is_native_host_invocation(args: &[String]) -> bool {
-    args.iter()
-        .skip(1)
-        .any(|a| a == "--native-host" || a.starts_with("chrome-extension://"))
+    args.get(2).is_some_and(|a| a == FIREFOX_ID)
+        || args
+            .iter()
+            .skip(1)
+            .any(|a| a == "--native-host" || a.starts_with("chrome-extension://"))
 }
 
 /// Chromium extension IDs are 32 lowercase characters in `a..=p`.
@@ -268,18 +353,24 @@ fn save_config(data_dir: &Path, cfg: &HostConfig) -> Result<(), String> {
 }
 
 pub fn extract_extension_bundle(data_dir: &Path) -> Result<PathBuf, String> {
-    let root = extension_dir(data_dir);
-    fs::create_dir_all(&root).map_err(|e| format!("Could not create extension folder: {e}"))?;
-    for (rel, bytes) in BUNDLED_FILES {
-        let dest = root.join(rel);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
+    for root in [extension_dir(data_dir), firefox_dir(data_dir)] {
+        fs::create_dir_all(&root).map_err(|e| format!("Could not create extension folder: {e}"))?;
+        for (rel, bytes) in BUNDLED_FILES {
+            let dest = root.join(rel);
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
+            }
+            let content = if *rel == "manifest.json" && root == firefox_dir(data_dir) {
+                FIREFOX_MANIFEST
+            } else {
+                *bytes
+            };
+            fs::write(&dest, content)
+                .map_err(|e| format!("Could not write {}: {e}", dest.display()))?;
         }
-        fs::write(&dest, bytes)
-            .map_err(|e| format!("Could not write {}: {e}", dest.display()))?;
     }
-    Ok(root)
+    Ok(extension_dir(data_dir))
 }
 
 fn build_manifest_json(host_exe: &Path, custom_ids: &[String]) -> Result<String, String> {
@@ -311,12 +402,15 @@ fn manifest_host_exe(data_dir: &Path) -> Option<PathBuf> {
 #[cfg(windows)]
 fn browser_exe(exe_name: &str) -> Option<PathBuf> {
     let sub = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe_name}");
-    [windows_registry::CURRENT_USER, windows_registry::LOCAL_MACHINE]
-        .iter()
-        .filter_map(|root| root.open(&sub).ok())
-        .filter_map(|k| k.get_string("").ok())
-        .map(|s| PathBuf::from(s.trim_matches('"')))
-        .find(|p| p.is_file())
+    [
+        windows_registry::CURRENT_USER,
+        windows_registry::LOCAL_MACHINE,
+    ]
+    .iter()
+    .filter_map(|root| root.open(&sub).ok())
+    .filter_map(|k| k.get_string("").ok())
+    .map(|s| PathBuf::from(s.trim_matches('"')))
+    .find(|p| p.is_file())
 }
 
 /// Opens the browser's extensions page (e.g. `edge://extensions`) in a new tab.
@@ -339,6 +433,32 @@ pub fn open_extensions_page(_browser_key: &str) -> Result<(), String> {
     Err("Opening the browser is only supported on Windows.".into())
 }
 
+// Match the distributed portable filename, even when started by a browser.
+// A marker also lets a user rename the executable without changing profiles.
+fn portable_path(exe: &Path) -> Option<PathBuf> {
+    let parent = exe.parent()?;
+    let stem = exe.file_stem()?.to_str()?.to_ascii_lowercase();
+    (stem.split(['-', '_', '.']).any(|s| s == "portable") || parent.join("bdm.portable").is_file())
+        .then(|| parent.join("data"))
+}
+
+pub fn portable_dir() -> Option<PathBuf> {
+    portable_path(&std::env::current_exe().ok()?)
+}
+
+#[test]
+fn portable_profile_selection() {
+    let root = tempfile::tempdir().unwrap();
+    let installed = root.path().join("better-download-manager.exe");
+    assert!(portable_path(&installed).is_none());
+    let portable = root
+        .path()
+        .join("BetterDownloadManager-0.3.0-Portable-x64.exe");
+    assert_eq!(portable_path(&portable), Some(root.path().join("data")));
+    fs::write(root.path().join("bdm.portable"), []).unwrap();
+    assert_eq!(portable_path(&installed), portable_path(&portable));
+}
+
 /// Deterministic per-user pipe name scoped to the current Windows domain & user.
 /// `BDM_PIPE_NAME` overrides it so tests never reach a real running app.
 pub fn pipe_name() -> String {
@@ -351,7 +471,10 @@ pub fn pipe_name() -> String {
     let user = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_else(|_| "default".into());
-    let key = format!("{domain}\\{user}");
+    let mut key = format!("{domain}\\{user}");
+    if let Some(dir) = portable_dir() {
+        key.push_str(&dir.to_string_lossy().to_lowercase());
+    }
     let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
     let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
     for b in key.as_bytes() {
@@ -409,15 +532,22 @@ pub fn status(data_dir: &Path, tracker: &ConnectionTracker) -> ExtensionStatus {
     let ext_dir = extension_dir(data_dir);
     let mf_path = manifest_path(data_dir);
     let cfg = load_config(data_dir);
-    let mf_str = mf_path.to_string_lossy().into_owned();
+
     // The manifest must point at an executable that still exists (a moved portable
     // build needs setup again).
-    let host_ok = manifest_host_exe(data_dir).is_some_and(|p| p.is_file());
-    let files_ok = ext_dir.join("manifest.json").is_file() && host_ok;
+    let host_ok = manifest_host_exe(data_dir)
+        .is_some_and(|p| p.is_file() && Some(p) == std::env::current_exe().ok());
+    let files_ok = ext_dir.join("manifest.json").is_file()
+        && ext_dir.join("bypass.js").is_file()
+        && firefox_dir(data_dir).join("manifest.json").is_file()
+        && host_ok;
 
     let browsers: Vec<BrowserStatus> = BROWSERS
         .iter()
         .map(|(key, name, reg_key, ext_url, exe_name)| {
+            let mf_str = browser_manifest(data_dir, key)
+                .to_string_lossy()
+                .into_owned();
             let registered = windows_registry::CURRENT_USER
                 .open(reg_key)
                 .and_then(|k| k.get_string(""))
@@ -442,7 +572,8 @@ pub fn status(data_dir: &Path, tracker: &ConnectionTracker) -> ExtensionStatus {
         last_seen_ms,
         last_extension_id,
         extension_dir: ext_dir.to_string_lossy().into_owned(),
-        manifest_path: mf_str,
+        manifest_path: mf_path.to_string_lossy().into_owned(),
+        firefox_dir: firefox_dir(data_dir).to_string_lossy().into_owned(),
         extension_id: EXTENSION_ID.to_owned(),
         custom_extension_ids: cfg.custom_extension_ids,
         host_name: HOST_NAME.to_owned(),
@@ -460,6 +591,7 @@ pub fn status(data_dir: &Path, tracker: &ConnectionTracker) -> ExtensionStatus {
         last_extension_id,
         extension_dir: extension_dir(data_dir).to_string_lossy().into_owned(),
         manifest_path: manifest_path(data_dir).to_string_lossy().into_owned(),
+        firefox_dir: firefox_dir(data_dir).to_string_lossy().into_owned(),
         extension_id: EXTENSION_ID.to_owned(),
         custom_extension_ids: load_config(data_dir).custom_extension_ids,
         host_name: HOST_NAME.to_owned(),
@@ -484,12 +616,14 @@ pub fn install(
     fs::create_dir_all(&h_dir).map_err(|e| format!("Could not create native-host folder: {e}"))?;
 
     // Point the host straight at this executable: no cmd.exe layer, no quoting rules.
-    let exe = std::env::current_exe().map_err(|e| format!("Could not locate app executable: {e}"))?;
+    let exe =
+        std::env::current_exe().map_err(|e| format!("Could not locate app executable: {e}"))?;
     let _ = fs::remove_file(legacy_launcher_path(data_dir));
 
     let mf_path = manifest_path(data_dir);
     let mf_json = build_manifest_json(&exe, &custom_ids)?;
-    fs::write(&mf_path, mf_json).map_err(|e| format!("Could not write native-host manifest: {e}"))?;
+    fs::write(&mf_path, mf_json)
+        .map_err(|e| format!("Could not write native-host manifest: {e}"))?;
 
     save_config(
         data_dir,
@@ -498,9 +632,20 @@ pub fn install(
         },
     )?;
 
-    let mf_str = mf_path.to_string_lossy().into_owned();
+    let firefox = serde_json::json!({
+        "name": HOST_NAME,
+        "description": "Better Download Manager native messaging host",
+        "path": exe,
+        "type": "stdio",
+        "allowed_extensions": [FIREFOX_ID]
+    });
+    fs::write(browser_manifest(data_dir, "firefox"), firefox.to_string())
+        .map_err(|e| e.to_string())?;
     let mut registered_any = false;
-    for (_, _, reg_key, _, _) in BROWSERS {
+    for (browser, _, reg_key, _, _) in BROWSERS {
+        let mf_str = browser_manifest(data_dir, browser)
+            .to_string_lossy()
+            .into_owned();
         if let Ok(key) = windows_registry::CURRENT_USER.create(reg_key)
             && key.set_string("", &mf_str).is_ok()
         {
@@ -526,8 +671,15 @@ pub fn install(
 
 #[cfg(windows)]
 pub fn uninstall(data_dir: &Path, tracker: &ConnectionTracker) -> Result<ExtensionStatus, String> {
-    for (_, _, reg_key, _, _) in BROWSERS {
-        let _ = windows_registry::CURRENT_USER.remove_tree(reg_key);
+    for (browser, _, reg_key, _, _) in BROWSERS {
+        let expected = browser_manifest(data_dir, browser);
+        if windows_registry::CURRENT_USER
+            .open(reg_key)
+            .and_then(|k| k.get_string(""))
+            .is_ok_and(|actual| actual.eq_ignore_ascii_case(&expected.to_string_lossy()))
+        {
+            let _ = windows_registry::CURRENT_USER.remove_tree(reg_key);
+        }
     }
     Ok(status(data_dir, tracker))
 }
@@ -571,7 +723,7 @@ pub fn run_native_host() -> Result<(), String> {
 fn handle_host_request(req: &NativeRequest) -> NativeResponse {
     let needs_launch = matches!(
         req.op.as_str(),
-        "open_app" | "capture_download" | "refresh_url"
+        "open_app" | "capture_download" | "refresh_url" | "browser_start"
     );
 
     // The server re-creates its pipe instance right after each client connects. A
@@ -648,7 +800,7 @@ fn spawn_desktop_app() -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn call_desktop_pipe(req: &NativeRequest) -> io::Result<NativeResponse> {
+pub(crate) fn call_desktop_pipe(req: &NativeRequest) -> io::Result<NativeResponse> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::{
         Foundation::{CloseHandle, ERROR_PIPE_BUSY, INVALID_HANDLE_VALUE},
@@ -740,13 +892,12 @@ fn call_desktop_pipe(req: &NativeRequest) -> io::Result<NativeResponse> {
     }
 
     let mut pipe = PipeHandle(handle);
-    let payload = serde_json::to_vec(req)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let payload =
+        serde_json::to_vec(req).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     write_frame(&mut pipe, &payload)?;
     let resp_bytes = read_frame(&mut pipe)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "Empty pipe response"))?;
-    serde_json::from_slice(&resp_bytes)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    serde_json::from_slice(&resp_bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 // ── Desktop Named Pipe Server ───────────────────────────────────────────────
@@ -821,7 +972,9 @@ fn run_pipe_loop(
         }
 
         let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
-        if connected == 0 && io::Error::last_os_error().raw_os_error() != Some(ERROR_PIPE_CONNECTED as i32) {
+        if connected == 0
+            && io::Error::last_os_error().raw_os_error() != Some(ERROR_PIPE_CONNECTED as i32)
+        {
             unsafe {
                 CloseHandle(handle);
             }
@@ -891,7 +1044,9 @@ fn run_pipe_loop(
             if let Ok(Some(bytes)) = read_frame(&mut pipe) {
                 let resp = match serde_json::from_slice::<NativeRequest>(&bytes) {
                     Ok(req) => {
-                        tracker.record_seen(req.extension_id.as_deref());
+                        if req.op != "launch" {
+                            tracker.record_seen(req.extension_id.as_deref());
+                        }
                         runtime.block_on(dispatch_request(&engine, &tracker, &on_open_app, req))
                     }
                     Err(e) => NativeResponse::err(None, format!("Malformed request: {e}")),
@@ -905,7 +1060,7 @@ fn run_pipe_loop(
 }
 
 #[cfg(all(feature = "desktop", windows))]
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CapturePayload {
     url: String,
@@ -913,11 +1068,35 @@ struct CapturePayload {
     file_name: Option<String>,
     referrer: Option<String>,
     cookies: Option<String>,
+    #[serde(default)]
+    cookie_jar: Vec<crate::engine::DownloadCookie>,
     user_agent: Option<String>,
     headers: Option<crate::engine::Headers>,
     start_paused: Option<bool>,
     priority: Option<crate::engine::Priority>,
     refresh_id: Option<String>,
+    #[serde(default)]
+    media: bool,
+}
+
+#[cfg(all(feature = "desktop", windows))]
+fn browser_download(d: &crate::engine::Download) -> serde_json::Value {
+    use crate::engine::{DownloadKind, DownloadStatus};
+    let origin = (d.status == DownloadStatus::NeedsRefresh)
+        .then(|| {
+            reqwest::Url::parse(&d.url)
+                .ok()
+                .map(|u| u.origin().ascii_serialization())
+        })
+        .flatten();
+    serde_json::json!({
+        "id":d.id,"status":d.status,"url":origin,"fileName":d.file_name,
+        "category":d.category,"totalBytes":d.total_bytes,"downloadedBytes":d.downloaded_bytes,
+        "addedAt":d.added_at,"speedBps":d.speed_bps,"etaSecs":d.eta_secs,
+        "checksumWarning":d.checksum_warning(),"seeding":d.seeding,
+        "verified":d.status==DownloadStatus::Completed && !d.checksum_warning() && (d.checksum.is_some() || d.kind==DownloadKind::Torrent),
+        "error":d.http_status.map(|code|format!("HTTP {code}")),
+    })
 }
 
 #[cfg(all(feature = "desktop", windows))]
@@ -940,7 +1119,20 @@ async fn dispatch_request(
             }),
         ),
         "get_state" => {
-            let downloads = engine.list_downloads().await.unwrap_or_default();
+            // Keep native frames small, even for years of history. Ordinary
+            // status polls never disclose signed URLs, local paths or hashes.
+            let mut downloads = engine.list_downloads().await.unwrap_or_default();
+            downloads.sort_unstable_by_key(|d| {
+                (
+                    matches!(d.status, crate::engine::DownloadStatus::Completed) && !d.seeding,
+                    std::cmp::Reverse(d.added_at),
+                )
+            });
+            let downloads = downloads
+                .iter()
+                .take(150)
+                .map(browser_download)
+                .collect::<Vec<_>>();
             let settings = engine.get_settings().await.ok();
             NativeResponse::ok(
                 id,
@@ -950,9 +1142,51 @@ async fn dispatch_request(
                     "protocolVersion": PROTOCOL_VERSION,
                     "downloads": downloads,
                     "globalDownBps": tracker.global_down_bps(),
-                    "settings": settings,
+                    "settings": settings.map(|s| serde_json::json!({"speedMode":s.speed_mode})),
                 }),
             )
+        }
+        "refresh_source" => {
+            let Some(dl_id) = payload.get("id").and_then(|v| v.as_str()) else {
+                return NativeResponse::err(id, "Missing download id");
+            };
+            match engine.get_download_detail(dl_id.to_owned()).await {
+                Ok(detail)
+                    if detail.download.status == crate::engine::DownloadStatus::NeedsRefresh =>
+                {
+                    let d = detail.download;
+                    NativeResponse::ok(id, serde_json::json!({"url":d.web_page.unwrap_or(d.url)}))
+                }
+                _ => NativeResponse::err(id, "The download does not need a fresh link."),
+            }
+        }
+        "browser_start" | "browser_progress" => {
+            match serde_json::from_value(payload)
+                .map_err(|e| e.to_string())
+                .and_then(|item| tracker.update_form(item))
+            {
+                Ok(()) => NativeResponse::ok(id, serde_json::json!({})),
+                Err(e) => NativeResponse::err(id, e),
+            }
+        }
+        "launch" => {
+            let urls = payload.get("urls").and_then(|v| v.as_array());
+            if !payload
+                .get("minimized")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
+                on_open_app();
+            }
+            for link in urls.into_iter().flatten().filter_map(|v| v.as_str()) {
+                if let Err(error) = engine
+                    .add_download(crate::engine::AddDownloadRequest::link(link))
+                    .await
+                {
+                    return NativeResponse::err(id, error);
+                }
+            }
+            NativeResponse::ok(id, serde_json::json!({}))
         }
         "open_app" => {
             on_open_app();
@@ -970,29 +1204,16 @@ async fn dispatch_request(
                 .unwrap_or(&cap.url)
                 .to_owned();
 
-            // If this matches an expired download, refresh its URL and keep partial progress.
-            if let Some(refresh_id) = cap.refresh_id.filter(|s| !s.is_empty()) {
-                match engine.refresh_url(refresh_id.clone(), target_url.clone()).await {
-                    Ok(()) => {
-                        let download = engine
-                            .list_downloads()
-                            .await
-                            .ok()
-                            .and_then(|list| list.into_iter().find(|d| d.id == refresh_id));
-                        return NativeResponse::ok(
-                            id,
-                            serde_json::json!({
-                                "download": download,
-                                "refreshed": true,
-                            }),
-                        );
-                    }
-                    Err(e) => return NativeResponse::err(id, e),
-                }
-            }
-
+            let refresh_id = cap.refresh_id.filter(|s| !s.is_empty());
+            let refreshed = refresh_id.is_some();
             let mut headers = cap.headers.unwrap_or_default();
-            if let Some(cookies) = cap.cookies.filter(|c| !c.trim().is_empty()) {
+            // Older workers merged cookies across redirect origins. Accept
+            // their flat string only when the original and final origin agree.
+            if cap.cookie_jar.is_empty()
+                && reqwest::Url::parse(&cap.url).ok().map(|u| u.origin())
+                    == reqwest::Url::parse(&target_url).ok().map(|u| u.origin())
+                && let Some(cookies) = cap.cookies.filter(|c| !c.trim().is_empty())
+            {
                 headers.entry("Cookie".into()).or_insert(cookies);
             }
             if let Some(ua) = cap.user_agent.filter(|u| !u.trim().is_empty()) {
@@ -1014,17 +1235,27 @@ async fn dispatch_request(
                     Some(headers)
                 },
                 referrer: cap.referrer.filter(|s| !s.trim().is_empty()),
+                speed_limit_bps: None,
+                expected_checksum: None,
+                kind: if cap.media {
+                    crate::engine::DownloadKind::Media
+                } else {
+                    crate::engine::DownloadKind::Http
+                },
                 start_paused: cap.start_paused.unwrap_or(false),
                 priority: cap.priority.unwrap_or(crate::engine::Priority::Normal),
                 connections: None,
             };
 
-            match engine.add_download(request).await {
+            match engine
+                .capture_download(request, cap.cookie_jar, refresh_id)
+                .await
+            {
                 Ok(download) => NativeResponse::ok(
                     id,
                     serde_json::json!({
-                        "download": download,
-                        "refreshed": false,
+                        "download": browser_download(&download),
+                        "refreshed": refreshed,
                     }),
                 ),
                 Err(e) => NativeResponse::err(id, e),
@@ -1070,11 +1301,15 @@ async fn dispatch_request(
                 return NativeResponse::err(id, "Missing download id");
             };
             match engine.file_path(dl_id.to_owned(), true).await {
-                Ok(path) => match tokio::task::spawn_blocking(move || crate::platform::open_file(&path)).await {
-                    Ok(Ok(())) => NativeResponse::ok(id, serde_json::json!({})),
-                    Ok(Err(e)) => NativeResponse::err(id, e),
-                    Err(e) => NativeResponse::err(id, e.to_string()),
-                },
+                Ok(path) => {
+                    match tokio::task::spawn_blocking(move || crate::platform::open_file(&path))
+                        .await
+                    {
+                        Ok(Ok(())) => NativeResponse::ok(id, serde_json::json!({})),
+                        Ok(Err(e)) => NativeResponse::err(id, e),
+                        Err(e) => NativeResponse::err(id, e.to_string()),
+                    }
+                }
                 Err(e) => NativeResponse::err(id, e),
             }
         }
@@ -1083,7 +1318,11 @@ async fn dispatch_request(
                 return NativeResponse::err(id, "Missing download id");
             };
             match engine.file_path(dl_id.to_owned(), false).await {
-                Ok(path) => match tokio::task::spawn_blocking(move || crate::platform::show_in_folder(&path)).await {
+                Ok(path) => match tokio::task::spawn_blocking(move || {
+                    crate::platform::show_in_folder(&path)
+                })
+                .await
+                {
                     Ok(Ok(())) => NativeResponse::ok(id, serde_json::json!({})),
                     Ok(Err(e)) => NativeResponse::err(id, e),
                     Err(e) => NativeResponse::err(id, e.to_string()),
@@ -1101,13 +1340,9 @@ async fn dispatch_request(
                 Ok(m) => m,
                 Err(e) => return NativeResponse::err(id, e),
             };
-            match engine.get_settings().await {
-                Ok(mut s) => {
-                    s.speed_mode = mode;
-                    match engine.update_settings(s).await {
-                        Ok(saved) => NativeResponse::ok(id, serde_json::json!({ "settings": saved })),
-                        Err(e) => NativeResponse::err(id, e),
-                    }
+            match engine.set_speed_mode(mode).await {
+                Ok(()) => {
+                    NativeResponse::ok(id, serde_json::json!({ "settings": {"speedMode":mode} }))
                 }
                 Err(e) => NativeResponse::err(id, e),
             }
@@ -1150,10 +1385,15 @@ mod tests {
             "chrome-extension://obiabnhgpjjgdpiihpedpiedoockglmi/",
             "--parent-window=0",
         ])));
-        assert!(is_native_host_invocation(&args(&["bdm.exe", "--native-host"])));
+        assert!(is_native_host_invocation(&args(&[
+            "bdm.exe",
+            "--native-host"
+        ])));
         assert!(!is_native_host_invocation(&args(&["bdm.exe"])));
         // The program path itself never counts, even if it looks like a URL.
-        assert!(!is_native_host_invocation(&args(&["chrome-extension://x/"])));
+        assert!(!is_native_host_invocation(&args(&[
+            "chrome-extension://x/"
+        ])));
     }
 
     #[test]
@@ -1169,10 +1409,7 @@ mod tests {
         let val: serde_json::Value = serde_json::from_str(&json).unwrap();
         let origins = val["allowed_origins"].as_array().unwrap();
         assert_eq!(origins.len(), 2);
-        assert_eq!(
-            origins[0],
-            format!("chrome-extension://{EXTENSION_ID}/")
-        );
+        assert_eq!(origins[0], format!("chrome-extension://{EXTENSION_ID}/"));
         assert_eq!(
             origins[1],
             "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"
@@ -1185,6 +1422,20 @@ mod tests {
         let out = extract_extension_bundle(dir.path()).unwrap();
         assert!(out.join("manifest.json").is_file());
         assert!(out.join("background.js").is_file());
+        assert!(out.join("bypass.js").is_file());
+        let firefox = firefox_dir(dir.path());
+        assert!(firefox.join("bypass.js").is_file());
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(firefox.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(
+            manifest["browser_specific_settings"]["gecko"]["id"],
+            FIREFOX_ID
+        );
+        assert!(is_native_host_invocation(&[
+            "bdm.exe".into(),
+            "firefox.json".into(),
+            FIREFOX_ID.into()
+        ]));
         assert!(out.join("popup.html").is_file());
         assert!(out.join("popup.css").is_file());
         assert!(out.join("popup.js").is_file());

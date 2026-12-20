@@ -16,6 +16,16 @@ pub(super) fn wide(path: &Path) -> Vec<u16> {
 }
 
 pub(crate) fn preallocate(file: &File, size: u64) -> io::Result<()> {
+    // NTFS otherwise zero-fills the entire gap on the first far segment.
+    // Sparse allocation reserves logical length only. Unsupported filesystems
+    // fall back to the original allocation path.
+    if size >= 5 * 1024 * 1024 && mark_sparse(file).is_ok() {
+        return file.set_len(size);
+    }
+    reserve_contiguous(file, size)
+}
+
+fn reserve_contiguous(file: &File, size: u64) -> io::Result<()> {
     let bytes = i64::try_from(size).map_err(|_| io::Error::other("File too large"))?;
     let allocation = FILE_ALLOCATION_INFO {
         AllocationSize: bytes,
@@ -126,4 +136,58 @@ pub(crate) fn mark_web(path: &Path, host: &str, referrer: Option<&str>) -> io::R
     text.push_str(&format!("HostUrl={}\r\n", host.replace(['\r', '\n'], "")));
     ads.write_all(text.as_bytes())?;
     ads.sync_all()
+}
+
+fn mark_sparse(file: &File) -> io::Result<()> {
+    use windows_sys::Win32::System::{IO::DeviceIoControl, Ioctl::FSCTL_SET_SPARSE};
+    let mut returned = 0;
+    // SAFETY: this synchronous operation has no input or output buffer.
+    if unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            FSCTL_SET_SPARSE,
+            std::ptr::null(),
+            0,
+            null_mut(),
+            0,
+            &mut returned,
+            null_mut(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "manual disk benchmark, requires 3 GiB free on NTFS"]
+fn far_write_latency() -> io::Result<()> {
+    use std::{
+        io::{Seek, SeekFrom},
+        time::Instant,
+    };
+    let data = vec![0xa5; 1024 * 1024];
+    for sparse in [false, true, true, false] {
+        let mut file = tempfile::tempfile()?;
+        let start = Instant::now();
+        let size = 3_u64 << 30;
+        if sparse {
+            mark_sparse(&file)?;
+            file.set_len(size)?;
+        } else {
+            reserve_contiguous(&file, size)?
+        }
+        let allocated = start.elapsed();
+        file.seek(SeekFrom::Start(2_u64 << 30))?;
+        let write = Instant::now();
+        file.write_all(&data)?;
+        let latency = write.elapsed();
+        file.sync_all()?;
+        println!(
+            "sparse={sparse} allocate={allocated:?}, write={latency:?}, total={:?}",
+            start.elapsed()
+        );
+    }
+    Ok(())
 }

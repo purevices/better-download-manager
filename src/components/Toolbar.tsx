@@ -1,3 +1,5 @@
+import { tr } from "../lib/appearance";
+import { isTauri } from "../lib/api";
 import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Icon } from "./Icons";
@@ -12,6 +14,9 @@ const SORTS: { key: SortKey; label: string }[] = [
   { key: "newest", label: "Newest" },
   { key: "oldest", label: "Oldest" },
   { key: "name", label: "Name" },
+  { key: "name_desc", label: "Name Z–A" },
+  { key: "size_asc", label: "Smallest" },
+  { key: "progress_asc", label: "Least progress" },
   { key: "size", label: "Size" },
   { key: "progress", label: "Progress" },
 ];
@@ -55,23 +60,23 @@ export function Toolbar() {
               exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.12 } }}
               transition={spring.snappy}
             >
-              <span className="selection__count num">{checkedCount} selected</span>
+              <span className="selection__count num">{checkedCount} {tr("selected")}</span>
               <span className="selection__div" />
-              <SelBtn label="Resume" onClick={() => actions.resumeMany(Object.keys(getState().checked))}>
+              <SelBtn label={tr("Resume")} onClick={() => actions.resumeMany(Object.keys(getState().checked))}>
                 <Icon.Play size={12} />
               </SelBtn>
-              <SelBtn label="Pause" onClick={() => actions.pauseMany(Object.keys(getState().checked))}>
+              <SelBtn label={tr("Pause")} onClick={() => actions.pauseMany(Object.keys(getState().checked))}>
                 <Icon.Pause size={12} />
               </SelBtn>
-              <SelBtn label="Remove from list" onClick={() => actions.remove(Object.keys(getState().checked), false)}>
+              <SelBtn label={tr("Remove from list")} onClick={() => actions.remove(Object.keys(getState().checked), false)}>
                 <Icon.X size={14} />
               </SelBtn>
-              <SelBtn label="Delete files" onClick={() => askDelete(Object.keys(getState().checked))}>
+              <SelBtn label={tr("Delete files")} onClick={() => askDelete(Object.keys(getState().checked))}>
                 <Icon.Trash size={14} />
               </SelBtn>
               <span className="selection__div" />
               <button type="button" className="selection__clear" onClick={() => setState({ checked: {} })}>
-                Done
+                {tr("Done")}
               </button>
             </motion.div>
           ) : (
@@ -85,7 +90,7 @@ export function Toolbar() {
             >
               <Pressable className="pill" onClick={(e) => setMenu({ kind: "sort", anchor: anchorOf(e.currentTarget) })}>
                 <Icon.Sort size={14} />
-                {SORTS.find((s) => s.key === sort)?.label}
+                {tr(SORTS.find((s) => s.key === sort)?.label ?? "")}
                 <Icon.ChevronDown size={13} className="pill__chev" />
               </Pressable>
               <Pressable
@@ -93,7 +98,7 @@ export function Toolbar() {
                 onClick={(e) => setMenu({ kind: "filter", anchor: anchorOf(e.currentTarget) })}
               >
                 <Icon.Filter size={14} />
-                {FILTERS.find((f) => f.key === filter)?.label}
+                {tr(FILTERS.find((f) => f.key === filter)?.label ?? "")}
                 <Icon.ChevronDown size={13} className="pill__chev" />
               </Pressable>
             </motion.div>
@@ -112,10 +117,10 @@ export function Toolbar() {
               onClick={() => actions.openAdd()}
               whileTap={{ scale: 0.97 }}
               transition={spring.sheet}
-              title="Add download (Ctrl+N)"
+              title={tr("Add download (Ctrl+N)")}
             >
               <motion.span className="add-btn__inner" initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { delay: 0.12 } }}>
-                <Icon.Plus size={15} strokeWidth={2.2} /> Add download
+                <Icon.Plus size={15} strokeWidth={2.2} /> {tr("Add download")}
               </motion.span>
             </motion.button>
           ) : (
@@ -125,7 +130,7 @@ export function Toolbar() {
         <SearchField />
         <Pressable
           className="icon-btn icon-btn--lg"
-          aria-label="Menu"
+          aria-label={tr("Menu")}
           onClick={(e) => setMenu({ kind: "main", anchor: anchorOf(e.currentTarget, "end") })}
         >
           <Icon.Menu size={18} />
@@ -133,11 +138,11 @@ export function Toolbar() {
       </div>
 
       <Popover open={menu?.kind === "sort"} anchor={menu?.anchor ?? null} onClose={close} minWidth={180}>
-        <MenuLabel>Sort by</MenuLabel>
+        <MenuLabel>{tr("Sort by")}</MenuLabel>
         {SORTS.map((s) => (
           <MenuItem
             key={s.key}
-            label={s.label}
+            label={tr(s.label)}
             checked={sort === s.key}
             onSelect={() => {
               setState({ sort: s.key });
@@ -152,20 +157,25 @@ export function Toolbar() {
       </Popover>
 
       <Popover open={menu?.kind === "main"} anchor={menu?.anchor ?? null} onClose={close} minWidth={230}>
-        <MenuItem icon={<Icon.Plus size={15} />} label="Add download" hint="Ctrl+N" onSelect={() => (close(), actions.openAdd())} />
+        <MenuItem icon={<Icon.Plus size={15} />} label={tr("Add download")} hint="Ctrl+N" onSelect={() => (close(), actions.openAdd())} />
         <MenuSeparator />
-        <MenuItem icon={<Icon.Play size={13} />} label="Resume all" onSelect={() => (close(), actions.resumeAll())} />
-        <MenuItem icon={<Icon.Pause size={13} />} label="Pause all" onSelect={() => (close(), actions.pauseAll())} />
+        <MenuItem icon={<Icon.Play size={13} />} label={tr("Resume all")} onSelect={() => (close(), actions.resumeAll())} />
+        <MenuItem icon={<Icon.Pause size={13} />} label={tr("Pause all")} onSelect={() => (close(), actions.pauseAll())} />
         <MenuSeparator />
         <MenuItem
           icon={<Icon.Panel size={15} />}
-          label="Details panel"
+          label={tr("Details panel")}
           hint="Ctrl+D"
           checked={getState().detailOpen}
           onSelect={() => (close(), setState((s) => ({ detailOpen: !s.detailOpen })))}
         />
-        <MenuItem icon={<Icon.Globe size={15} />} label="Browser extension" onSelect={() => (close(), setState({ extensionOpen: true }))} />
-        <MenuItem icon={<Icon.Settings size={15} />} label="Settings" hint="Ctrl+," onSelect={() => (close(), setState({ settingsOpen: true }))} />
+        <MenuItem icon={<Icon.Globe size={15} />} label={tr("Browser extension")} onSelect={() => (close(), setState({ extensionOpen: true }))} />
+        <MenuItem icon={<Icon.Settings size={15} />} label={tr("Settings")} hint="Ctrl+," onSelect={() => (close(), setState({ settingsOpen: true }))} />
+        {isTauri && <MenuItem icon={<Icon.X size={15} />} label={tr("Quit")} onSelect={async () => {
+          close();
+          const { invoke } = await import("@tauri-apps/api/core");
+          await invoke("quit_app");
+        }} />}
       </Popover>
     </div>
   );
@@ -195,11 +205,11 @@ function FilterMenu({ onPick }: { onPick: () => void }) {
             {header && (
               <>
                 <MenuSeparator />
-                <MenuLabel>{f.group}</MenuLabel>
+                <MenuLabel>{tr(f.group ?? "")}</MenuLabel>
               </>
             )}
             <MenuItem
-              label={f.label}
+              label={tr(f.label)}
               checked={filter === f.key}
               hint={String(count)}
               onSelect={() => {
@@ -229,7 +239,8 @@ function SearchField() {
         ref={ref}
         id="search-input"
         value={search}
-        placeholder="Search downloads"
+        aria-label={tr("Search downloads")}
+        placeholder={tr("Search downloads")}
         spellCheck={false}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
@@ -246,7 +257,7 @@ function SearchField() {
           <motion.button
             type="button"
             className="search__clear"
-            aria-label="Clear search"
+            aria-label={tr("Clear search")}
             initial={{ opacity: 0, scale: 0.6 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.6 }}

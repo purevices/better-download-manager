@@ -1,3 +1,4 @@
+import { tr } from "../lib/appearance";
 import { useSyncExternalStore } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Icon } from "./Icons";
@@ -17,23 +18,25 @@ export function StatusBar() {
   const counts = useStore((s) => {
     let active = 0;
     let queued = 0;
+    let seeding = 0;
     for (const d of Object.values(s.downloads)) {
+      if (d.seeding) seeding++;
       if (d.status === "downloading") active++;
       else if (d.status === "queued") queued++;
     }
-    return `${active}|${queued}`;
+    return `${active}|${queued}|${seeding}`;
   });
-  const [active, queued] = counts.split("|").map(Number);
+  const [active, queued, seeding] = counts.split("|").map(Number);
 
   return (
     <div className="statusbar">
       <div className="statusbar__group">
-        <label className="limiter" title={settings?.speedLimitBps ? `Limit: ${formatSpeed(settings.speedLimitBps)}` : "Speed limiter"}>
+        <label className="limiter" title={settings?.speedLimitBps ? tr("Limit {speed}", { speed: formatSpeed(settings.speedLimitBps) }) : tr("Speed limiter")}>
           <Switch
             size="sm"
             on={!!settings?.speedLimitEnabled}
             onChange={(v) => actions.updateSettings({ speedLimitEnabled: v })}
-            label="Speed limiter"
+            label={tr("Speed limiter")}
           />
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.span
@@ -44,39 +47,39 @@ export function StatusBar() {
               exit={{ opacity: 0, y: -4 }}
               transition={spring.micro}
             >
-              {settings?.speedLimitEnabled && settings.speedLimitBps ? `≤ ${formatSpeed(settings.speedLimitBps)}` : "No limit"}
+              {settings?.speedLimitEnabled && settings.speedLimitBps ? `≤ ${formatSpeed(settings.speedLimitBps)}` : tr("No limit")}
             </motion.span>
           </AnimatePresence>
         </label>
         <span className="statusbar__div" />
-        <span className="rate" title="Total download speed">
+        <span className="rate" title={tr("Total download speed")}>
           <Icon.Down size={13} />
           <Bytes bytes={down} perSecond />
         </span>
-        <span className="rate rate--muted" title="Total upload speed">
+        <span className="rate rate--muted" title={tr("Total upload speed")}>
           <Icon.Up size={13} />
           <Bytes bytes={up} perSecond />
         </span>
         <span className="statusbar__div" />
         <Segmented<SpeedMode>
           size="sm"
-          label="Speed mode"
+          label={tr("Speed mode")}
           value={settings?.speedMode ?? "high"}
           onChange={(m) => actions.updateSettings({ speedMode: m })}
           options={[
-            { value: "low", label: "Low", title: "Low: leaves most bandwidth for everything else" },
-            { value: "medium", label: "Medium", title: "Medium: balanced" },
-            { value: "high", label: "High", title: "High: full speed" },
+            { value: "low", label: tr("Low"), title: tr("Low leaves most bandwidth for other apps") },
+            { value: "medium", label: tr("Medium"), title: tr("Medium balances downloads with other traffic") },
+            { value: "high", label: tr("High"), title: tr("High uses the full available speed") },
           ]}
         />
       </div>
       <div className="statusbar__group statusbar__group--right">
         <span className="muted num">
-          {active > 0 ? `${active} downloading` : "Idle"}
-          {queued > 0 ? ` · ${queued} queued` : ""}
+          {active > 0 ? tr("{count} downloading", { count: active }) : seeding ? tr("{count} seeding", { count: seeding }) : tr("Idle")}
+          {queued > 0 ? " " + tr("· {count} queued", { count: queued }) : ""}
         </span>
         {!detailOpen && (
-          <button type="button" className="icon-btn" title="Show details (Ctrl+D)" aria-label="Show details" onClick={() => setState({ detailOpen: true })}>
+          <button type="button" className="icon-btn" title={tr("Show details (Ctrl+D)")} aria-label={tr("Show details")} onClick={() => setState({ detailOpen: true })}>
             <Icon.Panel size={15} />
           </button>
         )}

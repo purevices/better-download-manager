@@ -18,10 +18,41 @@ pub(super) struct Transfer {
     pub source: Source,
     pub limit: u32,
     pub limiter: Arc<Limiter>,
+    pub file_limiter: Arc<Limiter>,
+    pub folders: std::collections::BTreeMap<super::Category, String>,
+    pub default_folder: String,
     pub stop: CancellationToken,
+    #[cfg(feature = "torrents")]
+    pub torrent_upload: Option<u32>,
+    #[cfg(feature = "torrents")]
+    pub seed_torrents: bool,
 }
 
-async fn blocking<T: Send + 'static>(
+#[derive(Default)]
+pub(super) struct Sample {
+    pub bytes: u64,
+    pub total: Option<u64>,
+    pub speed: u64,
+    pub upload_speed: u64,
+    pub uploaded: u64,
+    pub connections: u32,
+}
+
+impl Sample {
+    pub fn apply(&self, d: &mut super::Download) {
+        d.total_bytes = self.total;
+        d.downloaded_bytes = self.bytes;
+        d.speed_bps = self.speed;
+        d.upload_speed_bps = self.upload_speed;
+        d.uploaded_bytes = self.uploaded;
+        d.connections = self.connections;
+        d.eta_secs = self
+            .total
+            .and_then(|total| total.saturating_sub(self.bytes).checked_div(self.speed));
+    }
+}
+
+pub(super) async fn blocking<T: Send + 'static>(
     job: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Result<T, Failure> {
     tokio::task::spawn_blocking(job)
@@ -40,7 +71,9 @@ pub(super) fn recover_rename(record: &mut Record) -> io::Result<bool> {
     if !disk::owned(record, &path)? {
         return Ok(false);
     }
-    if !record.complete_layout(fs::metadata(&path)?.len()) {
+    if record.download.kind == super::DownloadKind::Torrent {
+        super::torrent::check_files(record, &path, true)?;
+    } else if !record.complete_layout(fs::metadata(&path)?.len()) {
         return Err(io::Error::other("The renamed file has an unexpected size."));
     }
     disk::mark(record)?;
@@ -53,7 +86,15 @@ pub(super) fn recover_rename(record: &mut Record) -> io::Result<bool> {
 }
 
 impl Transfer {
-    async fn publish(&self, live: Option<Arc<Live>>) -> Result<(), Failure> {
+    pub(super) async fn sample(&self, sample: Sample) -> Result<(), Failure> {
+        let id = self.record.download.id.clone();
+        self.engine
+            .call(move |manager| manager.sample(&id, sample))
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn publish(&self, live: Option<Arc<Live>>) -> Result<(), Failure> {
         let record = self.record.clone();
         self.engine
             .call(move |manager| manager.stage(record, live))
@@ -71,6 +112,11 @@ impl Transfer {
             }
         }
 
+        match self.record.download.kind {
+            super::DownloadKind::Torrent => return super::torrent::run(self).await,
+            super::DownloadKind::Media => return super::media::run(self).await,
+            super::DownloadKind::Http => {}
+        }
         let mut single = false;
         let mut retries = 0;
         loop {
@@ -138,6 +184,7 @@ impl Transfer {
     async fn download(&mut self, probe: Probe, client: reqwest::Client) -> Result<(), Failure> {
         let Probe {
             result,
+            server_checksum,
             validators,
             status,
             stream,
@@ -150,6 +197,20 @@ impl Transfer {
         let mut record = self.record.clone();
         let name = record.preferred_name.clone().unwrap_or(result.file_name);
         record.pending_name = None;
+        record.download.checksum = None;
+        record.download.server_checksum = server_checksum.or_else(|| {
+            reuse
+                .then(|| self.record.download.server_checksum.clone())
+                .flatten()
+        });
+        if record.auto_folder && record.file_id.is_none() {
+            let category = names::category(&name, result.mime.as_deref());
+            record.download.save_dir = self
+                .folders
+                .get(&category)
+                .unwrap_or(&self.default_folder)
+                .clone();
+        }
         let prepared = blocking(move || disk::reserve(record, &name, reuse)).await?;
         let mut record = prepared.record;
         // Without a validator the bytes of separate responses cannot safely
@@ -203,6 +264,7 @@ impl Transfer {
             total,
             validators: self.record.validators.clone(),
             limiter: self.limiter.clone(),
+            file_limiter: self.file_limiter.clone(),
             writer: tx.clone(),
             epoch: std::time::Instant::now(),
             split_resume_ms: 0.into(),
@@ -250,8 +312,37 @@ impl Transfer {
         Ok(())
     }
 
-    async fn finalize(mut self) -> Result<Record, Failure> {
+    pub(super) async fn finalize(mut self) -> Result<Record, Failure> {
         self.record.download.status = DownloadStatus::Verifying;
+        let d = &self.record.download;
+        if let Some(expected) = d
+            .expected_checksum
+            .clone()
+            .or_else(|| d.server_checksum.clone())
+        {
+            self.publish(None).await?;
+            let record = self.record.clone();
+            let stop = self.stop.clone();
+            let size = expected.len();
+            let digest = tokio::task::spawn_blocking(move || {
+                super::checksum::digest(&record, false, size, &stop)
+            })
+            .await
+            .map_err(|e| Failure::fatal(format!("Checksum task stopped: {e}")))??;
+            self.record.download.checksum = Some(digest.clone());
+            if digest != expected && self.record.download.expected_checksum.is_some() {
+                // Ensure Retry fetches clean bytes even if the ETag is unchanged.
+                self.record.validators = Default::default();
+                self.record.set_progress(Vec::new());
+                self.publish(None).await?;
+                return Err(Failure::fatal(
+                    "Checksum mismatch. The file was not published. Retry to download it again.",
+                ));
+            }
+            if self.stop.is_cancelled() {
+                return Err(Failure::cancelled());
+            }
+        }
         let mut name = self.record.download.file_name.clone();
         let mut suffix = 0;
         loop {

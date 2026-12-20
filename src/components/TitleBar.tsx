@@ -1,3 +1,4 @@
+import { tr } from "../lib/appearance";
 import { isTauri } from "../lib/api";
 import { useStore } from "../lib/store";
 import { Icon } from "./Icons";
@@ -25,19 +26,19 @@ export function TitleBar() {
       <div className="titlebar__summary" data-tauri-drag-region>
         {active > 0 && (
           <span data-tauri-drag-region>
-            {active} active · <span className="num">{formatSpeed(down)}</span>
+            {active} {tr("active ·")} <span className="num">{formatSpeed(down)}</span>
           </span>
         )}
       </div>
       {isTauri && (
         <div className="titlebar__controls">
-          <button type="button" className="caption-btn" aria-label="Minimize" onClick={async () => (await win()).minimize()}>
+          <button type="button" className="caption-btn" aria-label={tr("Minimize")} onClick={async () => (await win()).minimize()}>
             <Icon.Minimize size={16} />
           </button>
-          <button type="button" className="caption-btn" aria-label="Maximize" onClick={async () => (await win()).toggleMaximize()}>
+          <button type="button" className="caption-btn" aria-label={tr("Maximize")} onClick={async () => (await win()).toggleMaximize()}>
             <Icon.Maximize size={14} />
           </button>
-          <button type="button" className="caption-btn caption-btn--close" aria-label="Close" onClick={async () => (await win()).close()}>
+          <button type="button" className="caption-btn caption-btn--close" aria-label={tr("Close")} onClick={async () => (await win()).close()}>
             <Icon.Close size={16} />
           </button>
         </div>

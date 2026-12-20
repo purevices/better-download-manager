@@ -59,9 +59,22 @@
 
       <!-- View: Downloads -->
       <main id="view-downloads" class="view">
+        <details id="page-files">
+          <summary>Files on this page</summary>
+          <div class="page-tools">
+            <select id="page-kind" aria-label="Page file type" class="input input--sm">
+              <option value="media">Media</option><option value="image">Images</option><option value="link">All links</option>
+            </select>
+            <input id="page-min" class="input input--sm" type="number" min="0" aria-label="Minimum image width" placeholder="Min width" hidden />
+            <button id="page-scan" type="button" class="btn btn--ghost btn--sm">Find</button>
+          </div>
+          <div id="page-list"></div>
+          <button id="page-add" type="button" class="btn btn--primary btn--sm" disabled>Add selected</button>
+        </details>
         <form id="add-form" class="add-row">
           <input
             id="url-input"
+            aria-label="Download link"
             class="input"
             type="url"
             placeholder="Paste a download link…"
@@ -96,7 +109,7 @@
           <div class="setting-row">
             <div>
               <div class="setting-row__title">Auto-capture downloads</div>
-              <div class="setting-row__sub">Intercept browser downloads and hand them to BDM.</div>
+              <div class="setting-row__sub">Hold Alt while clicking a direct link to bypass capture.</div>
             </div>
             <button id="sw-auto" class="switch" role="switch" aria-checked="true" type="button" aria-label="Auto-capture downloads">
               <span class="switch__thumb"></span>
@@ -105,7 +118,7 @@
           <div class="setting-row">
             <div>
               <div class="setting-row__title">Forward cookies &amp; Referer</div>
-              <div class="setting-row__sub">Prevents HTTP 403 errors on protected links.</div>
+              <div class="setting-row__sub">Send matching session cookies to the local app for signed-in downloads.</div>
             </div>
             <button id="sw-cookies" class="switch" role="switch" aria-checked="true" type="button" aria-label="Forward cookies and Referer">
               <span class="switch__thumb"></span>
@@ -119,6 +132,20 @@
             <button id="sw-fallback" class="switch" role="switch" aria-checked="true" type="button" aria-label="Browser fallback">
               <span class="switch__thumb"></span>
             </button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-row__title">PDFs, audio and video</div>
+              <div class="setting-row__sub">Include these file types when the browser downloads them.</div>
+            </div>
+            <button id="sw-viewable" class="switch" role="switch" aria-checked="true" type="button" aria-label="Include PDFs, audio and video"><span class="switch__thumb"></span></button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-row__title">Track form downloads</div>
+              <div class="setting-row__sub">Show POST progress in BDM. The browser saves the file.</div>
+            </div>
+            <button id="sw-forms" class="switch" role="switch" aria-checked="true" type="button" aria-label="Track form downloads"><span class="switch__thumb"></span></button>
           </div>
           <div class="setting-row setting-row--stack">
             <div>
@@ -134,6 +161,13 @@
           </div>
         </div>
 
+        <form id="rules-form" class="section">
+          <label class="section__label" for="file-types">File types · blank for all</label>
+          <input id="file-types" class="input input--sm" maxlength="1000" placeholder="zip, exe, *.tar.*, pdf" spellcheck="false" />
+          <label class="section__label" for="skip-urls">Skipped URLs · one per line</label>
+          <textarea id="skip-urls" class="input input--sm" maxlength="4096" rows="2" placeholder="https://example.com/preview/*" spellcheck="false"></textarea>
+          <button class="btn btn--ghost btn--sm" type="submit">Save rules</button>
+        </form>
         <div class="section">
           <div class="section__head">
             <span class="section__label">Skipped domains</span>
@@ -189,5 +223,18 @@
       <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
     </div>
     <script type="module" src="popup.js"></script>
+    <template id="icon-play"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.86l10.2-6.4a1 1 0 0 0 0-1.72L9.5 4.74A1 1 0 0 0 8 5.6Z"/></svg></template>
+    <template id="icon-pause"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg></template>
+    <template id="icon-folder"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/></svg></template>
+    <template id="icon-open"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></template>
+    <template id="icon-retry"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg></template>
+    <template id="icon-x"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></template>
+    <template id="file-video"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l4.5 4.5v11.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5Z" opacity="0.9"/><path d="M14 3.5V8h4.5" opacity="0.55"/><path d="m10 9.5 4.5 2.5-4.5 2.5Z" fill="currentColor" stroke="none"/></svg></template>
+    <template id="file-audio"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l4.5 4.5v11.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5Z" opacity="0.9"/><path d="M14 3.5V8h4.5" opacity="0.55"/><path d="M10.5 15.5V9.2l4.5-1v6"/><circle cx="9.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="14" cy="14.2" r="1.2" fill="currentColor"/></svg></template>
+    <template id="file-archive"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l4.5 4.5v11.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5Z" opacity="0.9"/><path d="M14 3.5V8h4.5" opacity="0.55"/><path d="M12 7.5v1.5M12 10.5v1.5M12 13.5v1.5M11 16.5h2v1.5h-2z"/></svg></template>
+    <template id="file-program"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l4.5 4.5v11.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5Z" opacity="0.9"/><path d="M14 3.5V8h4.5" opacity="0.55"/><rect x="8" y="9" width="8" height="7" rx="1.2"/><path d="M8 11.3h8"/></svg></template>
+    <template id="file-document"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l4.5 4.5v11.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5Z" opacity="0.9"/><path d="M14 3.5V8h4.5" opacity="0.55"/><path d="M8.5 11h7M8.5 13.7h7M8.5 16.4h4.5"/></svg></template>
+    <template id="file-image"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l4.5 4.5v11.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5Z" opacity="0.9"/><path d="M14 3.5V8h4.5" opacity="0.55"/><circle cx="10" cy="10.5" r="1.2"/><path d="m7.5 17 3.4-3.4 2.1 2.1 1.5-1.5 2 2.8"/></svg></template>
+    <template id="file-other"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l4.5 4.5v11.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5Z" opacity="0.9"/><path d="M14 3.5V8h4.5" opacity="0.55"/><path d="M9 12.5h6M9 15.5h4"/></svg></template>
   </body>
 </html>

@@ -115,7 +115,10 @@ async fn browser_capture_reaches_the_engine_through_the_native_host() {
     assert_eq!(state["data"]["appRunning"], true, "{state}");
     assert_eq!(captured["id"], 3);
     assert_eq!(captured["ok"], true, "{captured}");
-    let id = captured["data"]["download"]["id"].as_str().expect("download id").to_owned();
+    let id = captured["data"]["download"]["id"]
+        .as_str()
+        .expect("download id")
+        .to_owned();
 
     let done = completed(&engine, &id).await;
     assert_eq!(done.file_name, "from-browser.bin");

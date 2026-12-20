@@ -1,8 +1,12 @@
 #[path = "cases/control.rs"]
 mod control;
+#[path = "cases/everyday.rs"]
+mod everyday;
 #[cfg(all(windows, feature = "desktop"))]
 #[path = "cases/extension.rs"]
 mod extension;
+#[path = "cases/media.rs"]
+mod media;
 #[path = "cases/recovery.rs"]
 mod recovery;
 #[path = "cases/resilience.rs"]
@@ -10,6 +14,9 @@ mod resilience;
 mod support;
 #[path = "cases/throughput.rs"]
 mod throughput;
+#[cfg(feature = "torrents")]
+#[path = "cases/torrents.rs"]
+mod torrents;
 
 use better_download_manager::engine::*;
 use reqwest::header::*;

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import NumberFlow from "@number-flow/react";
+import { locale } from "../lib/appearance";
 import { bytesParts } from "../lib/format";
 
 /** Holds a fast-changing value and releases it at most every `ms`, so rolling digits stay readable. */
@@ -40,6 +41,7 @@ export function Bytes({ bytes, perSecond = false, throttle = 500, className = ""
   return (
     <span className={`num ${className}`}>
       <NumberFlow
+        locales={locale()}
         value={value}
         format={{ minimumFractionDigits: digits, maximumFractionDigits: digits }}
         {...timing}
@@ -58,7 +60,7 @@ export function Percent({ value, className = "" }: { value: number; className?: 
   const v = useThrottled(Math.floor(value), 250);
   return (
     <span className={`num ${className}`}>
-      <NumberFlow value={v} suffix="%" {...timing} />
+      <NumberFlow locales={locale()} value={v} suffix="%" {...timing} />
     </span>
   );
 }

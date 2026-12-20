@@ -8,6 +8,7 @@ import type {
   ProbeResult,
   Settings,
   WifiInfo,
+  ToolStatus,
 } from "./types";
 
 /** Everything the UI needs from the engine. Implemented by Tauri IPC or the in-browser mock. */
@@ -22,6 +23,8 @@ export interface EngineApi {
   refreshUrl(id: string, url: string): Promise<void>;
   pauseAll(): Promise<void>;
   resumeAll(): Promise<void>;
+  setFileLimit(id: string, rate: number | null): Promise<void>;
+  verifyDownload(id: string, expected: string): Promise<string>;
   setPriority(id: string, priority: Priority): Promise<void>;
   getDetail(id: string): Promise<DownloadDetail>;
   openFile(id: string): Promise<void>;
@@ -32,8 +35,10 @@ export interface EngineApi {
   getExtensionStatus(): Promise<ExtensionStatus>;
   setupExtension(customExtensionIds?: string[] | null): Promise<ExtensionStatus>;
   removeExtensionRegistration(): Promise<ExtensionStatus>;
-  openExtensionFolder(): Promise<void>;
+  openExtensionFolder(firefox?: boolean): Promise<void>;
   openBrowserExtensionsPage(browser: string): Promise<void>;
+  getToolStatus(): Promise<ToolStatus>;
+  pickTorrent(): Promise<string | null>;
   pickFolder(current?: string): Promise<string | null>;
 }
 
@@ -62,6 +67,8 @@ async function createTauriApi(): Promise<EngineApi> {
     refreshUrl: (id, url) => invoke("refresh_url", { id, url }),
     pauseAll: () => invoke("pause_all"),
     resumeAll: () => invoke("resume_all"),
+    setFileLimit: (id, rate) => invoke("set_file_limit", { id, rate }),
+    verifyDownload: (id, expected) => invoke("verify_download", { id, expected }),
     setPriority: (id, priority) => invoke("set_priority", { id, priority }),
     getDetail: (id) => invoke("get_download_detail", { id }),
     openFile: (id) => invoke("open_file", { id }),
@@ -72,8 +79,16 @@ async function createTauriApi(): Promise<EngineApi> {
     getExtensionStatus: () => invoke("get_extension_status"),
     setupExtension: (customExtensionIds = null) => invoke("setup_extension", { customExtensionIds }),
     removeExtensionRegistration: () => invoke("remove_extension_registration"),
-    openExtensionFolder: () => invoke("open_extension_folder"),
+    openExtensionFolder: (firefox = false) => invoke("open_extension_folder", { firefox }),
     openBrowserExtensionsPage: (browser) => invoke("open_browser_extensions_page", { browser }),
+    getToolStatus: () => invoke("get_tool_status"),
+    async pickTorrent() {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const path = await open({ multiple: false, filters: [{ name: "BitTorrent", extensions: ["torrent"] }] });
+      if (typeof path !== "string" || !/^[a-z]:[\\/]/i.test(path)) return null;
+      const [drive, ...parts] = path.split(/[\\/]/);
+      return "file:///" + drive + "/" + parts.map(encodeURIComponent).join("/");
+    },
     async pickFolder(current) {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const res = await open({ directory: true, multiple: false, defaultPath: current });

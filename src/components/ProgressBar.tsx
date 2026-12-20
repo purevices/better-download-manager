@@ -1,3 +1,4 @@
+import { tr } from "../lib/appearance";
 import { useEffect } from "react";
 import { motion, useReducedMotion, useSpring, useTransform } from "motion/react";
 
@@ -30,7 +31,7 @@ export function ProgressBar({
   }, [value, reduce, target]);
 
   return (
-    <div className={`bar bar--${state} ${className}`} style={{ height }} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={value == null ? undefined : Math.round(value * 100)}>
+    <div className={`bar bar--${state} ${className}`} style={{ height }} role="progressbar" aria-label={tr("Progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value == null ? undefined : Math.round(value * 100)}>
       {value == null && state === "active" ? (
         <div className="bar__indeterminate" />
       ) : (

@@ -5,3 +5,7 @@ src-tauri/gen/schemas/
 *.log
 .DS_Store
 *.tsbuildinfo
+
+dist-release/
+*.key
+*.pfx

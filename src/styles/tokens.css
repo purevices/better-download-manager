@@ -1,6 +1,10 @@
-/* Monochrome token scale. Elevation is expressed through luminance, not shadow or hue.
-   White is the only accent; the single permitted colour is a desaturated red for errors. */
+/* The same luminance scale drives both monochrome palettes. */
 :root {
+  --ink: 255 255 255;
+  --sheet: rgb(24 24 27 / 0.9);
+  --inset: rgb(0 0 0 / 0.35);
+  --inset-focused: rgb(0 0 0 / 0.5);
+  --scrim: rgb(5 5 6 / 0.55);
   --bg-base: #0a0a0b;
   --bg-sunken: #070708;
   --surface-1: #111113;
@@ -8,21 +12,21 @@
   --surface-3: #1f1f23;
   --surface-4: #27272b;
 
-  --border-subtle: rgb(255 255 255 / 0.06);
-  --border-default: rgb(255 255 255 / 0.1);
-  --border-strong: rgb(255 255 255 / 0.18);
+  --border-subtle: rgb(var(--ink) / 0.06);
+  --border-default: rgb(var(--ink) / 0.1);
+  --border-strong: rgb(var(--ink) / 0.18);
 
   --text-primary: #ededef;
   --text-secondary: #a1a1aa;
-  --text-tertiary: #71717a;
-  --text-quaternary: #52525b;
+  --text-tertiary: #93939c;
+  --text-quaternary: #898992;
 
   --fill-inverse: #fafafa;
   --fill-inverse-hover: #ffffff;
   --text-on-inverse: #0a0a0b;
 
-  --track: rgb(255 255 255 / 0.08);
-  --fill-paused: rgb(255 255 255 / 0.4);
+  --track: rgb(var(--ink) / 0.08);
+  --fill-paused: rgb(var(--ink) / 0.4);
 
   --danger: #e5484d;
   --danger-text: #ff8f8f;
@@ -31,8 +35,8 @@
   /* Frosted "glass" for floating chrome only (menus, sheets, popovers). */
   --glass-bg: rgb(28 28 30 / 0.72);
   --glass-blur: blur(24px) saturate(140%);
-  --glass-border: rgb(255 255 255 / 0.1);
-  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --glass-border: rgb(var(--ink) / 0.1);
+  --glass-highlight: inset 0 1px 0 rgb(var(--ink) / 0.08);
   --glass-shadow: 0 0 0 1px rgb(0 0 0 / 0.6), 0 16px 40px rgb(0 0 0 / 0.55), 0 2px 8px rgb(0 0 0 / 0.4);
 
   --radius-xs: 6px;
@@ -59,9 +63,42 @@
   --surface-1: #0a0a0b;
 }
 
+:root[data-theme="light"] {
+  --ink: 12 12 15;
+  --bg-base: #f3f3f5;
+  --bg-sunken: #f8f8f9;
+  --surface-1: #ffffff;
+  --surface-2: #efeff2;
+  --surface-3: #e4e4e8;
+  --surface-4: #d6d6dc;
+  --border-subtle: rgb(var(--ink) / 0.1);
+  --border-default: rgb(var(--ink) / 0.16);
+  --border-strong: rgb(var(--ink) / 0.27);
+  --text-primary: #141416;
+  --text-secondary: #434348;
+  --text-tertiary: #5e5e66;
+  --text-quaternary: #686872;
+  --fill-inverse: #151517;
+  --fill-inverse-hover: #2b2b2e;
+  --text-on-inverse: #fff;
+  --danger: #ba2e38;
+  --danger-text: #ab202c;
+  --danger-soft: rgb(186 46 56 / 0.09);
+  --track: rgb(var(--ink) / 0.105);
+  --glass-bg: rgb(255 255 255 / 0.87);
+  --glass-border: rgb(var(--ink) / 0.12);
+  --glass-highlight: inset 0 1px 0 #fff;
+  --glass-shadow: 0 0 0 1px rgb(0 0 0 / 0.05), 0 16px 42px rgb(0 0 0 / 0.14), 0 1px 5px rgb(0 0 0 / 0.08);
+  --sheet: rgb(250 250 252 / 0.94);
+  --scrim: rgb(40 40 44 / 0.25);
+  --inset: #fff;
+  --inset-focused: #fff;
+}
+
 @media (prefers-reduced-transparency: reduce) {
-  :root {
-    --glass-bg: #1f1f23;
+  :root, :root[data-theme] {
+    --glass-bg: var(--surface-1);
+    --sheet: var(--surface-1);
     --glass-blur: none;
   }
 }

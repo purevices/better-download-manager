@@ -1,6 +1,6 @@
 [package]
 name = "better-download-manager"
-version = "0.2.1"
+version = "0.3.0"
 description = "Better Download Manager"
 edition = "2024"
 publish = false
@@ -10,8 +10,9 @@ name = "better-download-manager"
 required-features = ["desktop"]
 
 [features]
-default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog"]
+default = ["desktop", "torrents"]
+torrents = ["dep:librqbit", "dep:anyhow", "dep:windows"]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-notification", "dep:tauri-plugin-updater"]
 custom-protocol = ["desktop", "tauri/custom-protocol"]
 ipc-tests = ["desktop", "tauri/test"]
 
@@ -19,6 +20,13 @@ ipc-tests = ["desktop", "tauri/test"]
 tauri-build = { version = "2", optional = true , features = [] }
 
 [dependencies]
+anyhow = { version = "1", optional = true }
+futures-util = "0.3"
+tempfile = "3"
+librqbit = { version = "9.1", optional = true, default-features = false, features = ["rust-tls", "disable-upload"] }
+base64 = "0.22"
+sha2 = "0.11"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 bytes = "1"
 dirs = "7"
 httpdate = "1"
@@ -29,15 +37,18 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "h
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", optional = true , features = [] }
+tauri = { version = "2", optional = true, features = ["tray-icon"] }
+tauri-plugin-notification = { version = "2", optional = true }
+tauri-plugin-updater = { version = "2", optional = true }
 tauri-plugin-dialog = { version = "2", optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", optional = true, features = ["Networking_Connectivity"] }
 windows-sys = { version = "0.61", features = [
-  "Win32_Foundation", "Win32_NetworkManagement_WiFi", "Win32_NetworkManagement_Ndis",
+  "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_IO", "Win32_System_Ioctl", "Win32_Foundation", "Win32_NetworkManagement_WiFi", "Win32_NetworkManagement_Ndis",
   "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Power", "Win32_System_SystemServices",
   "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Security_Cryptography",
 ] }
@@ -45,9 +56,6 @@ windows-registry = "0.6"
 
 [dev-dependencies]
 axum = { version = "0.8", features = ["http2"] }
-futures-util = "0.3"
-sha2 = "0.11"
-tempfile = "3"
 
 [profile.dev]
 debug = 1

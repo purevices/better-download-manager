@@ -30,7 +30,7 @@ pub enum Priority {
     High,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
     Video,
@@ -50,9 +50,20 @@ pub enum SpeedMode {
     High,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadKind {
+    #[default]
+    Http,
+    Media,
+    Torrent,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Download {
+    #[serde(default)]
+    pub kind: DownloadKind,
     pub id: String,
     pub url: String,
     pub final_url: Option<String>,
@@ -64,6 +75,12 @@ pub struct Download {
     pub error: Option<String>,
     pub http_status: Option<u16>,
     pub speed_bps: u64,
+    #[serde(default, skip_deserializing)]
+    pub upload_speed_bps: u64,
+    #[serde(default)]
+    pub uploaded_bytes: u64,
+    #[serde(default, skip_deserializing)]
+    pub seeding: bool,
     pub eta_secs: Option<u64>,
     pub connections: u32,
     pub resumable: bool,
@@ -72,9 +89,28 @@ pub struct Download {
     pub added_at: u64,
     pub completed_at: Option<u64>,
     pub web_page: Option<String>,
+    pub speed_limit_bps: Option<u64>,
+    #[serde(default)]
+    pub fragments_done: u32,
+    pub fragment_count: Option<u32>,
+    pub expected_checksum: Option<String>,
+    pub checksum: Option<String>,
+    pub server_checksum: Option<String>,
+    pub retry_at: Option<u64>,
+    #[serde(default)]
+    pub retry_count: u32,
 }
 
 impl Download {
+    pub fn checksum_warning(&self) -> bool {
+        self.checksum.as_ref().is_some_and(|actual| {
+            self.expected_checksum
+                .as_ref()
+                .or(self.server_checksum.as_ref())
+                .is_some_and(|expected| expected != actual)
+        })
+    }
+
     pub(super) fn path(&self) -> PathBuf {
         PathBuf::from(&self.save_dir).join(&self.file_name)
     }
@@ -88,6 +124,8 @@ impl Download {
 #[serde(rename_all = "camelCase")]
 pub struct ProgressUpdate {
     pub id: String,
+    pub upload_speed_bps: u64,
+    pub uploaded_bytes: u64,
     pub downloaded_bytes: u64,
     pub total_bytes: Option<u64>,
     pub speed_bps: u64,
@@ -100,6 +138,8 @@ impl From<&Download> for ProgressUpdate {
     fn from(d: &Download) -> Self {
         Self {
             id: d.id.clone(),
+            upload_speed_bps: d.upload_speed_bps,
+            uploaded_bytes: d.uploaded_bytes,
             downloaded_bytes: d.downloaded_bytes,
             total_bytes: d.total_bytes,
             speed_bps: d.speed_bps,
@@ -117,6 +157,9 @@ impl From<&Download> for ProgressUpdate {
     rename_all_fields = "camelCase"
 )]
 pub enum EngineEvent {
+    SettingsChanged {
+        settings: Settings,
+    },
     Snapshot {
         downloads: Vec<Download>,
     },
@@ -199,6 +242,8 @@ pub struct ProbeResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddDownloadRequest {
+    #[serde(default)]
+    pub kind: DownloadKind,
     pub url: String,
     pub file_name: Option<String>,
     pub save_dir: Option<String>,
@@ -207,6 +252,26 @@ pub struct AddDownloadRequest {
     pub start_paused: bool,
     pub priority: Priority,
     pub connections: Option<u32>,
+    pub speed_limit_bps: Option<u64>,
+    pub expected_checksum: Option<String>,
+}
+
+impl AddDownloadRequest {
+    pub fn link(url: &str) -> Self {
+        Self {
+            kind: DownloadKind::Http,
+            url: url.to_owned(),
+            file_name: None,
+            save_dir: None,
+            headers: None,
+            referrer: None,
+            start_paused: false,
+            priority: Priority::Normal,
+            connections: None,
+            speed_limit_bps: None,
+            expected_checksum: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,6 +285,17 @@ pub struct Settings {
     pub speed_mode: SpeedMode,
     pub prevent_sleep: bool,
     pub start_with_windows: bool,
+    pub check_updates: bool,
+    pub close_to_tray: bool,
+    pub notifications: bool,
+    pub monitor_clipboard: bool,
+    pub category_dirs: BTreeMap<Category, String>,
+    pub max_retries: u32,
+    pub schedule: Option<super::Schedule>,
+    pub allow_torrents: bool,
+    pub seed_torrents: bool,
+    pub torrent_upload_bps: Option<u32>,
+    pub media_height: Option<u32>,
 }
 
 impl Default for Settings {
@@ -237,6 +313,17 @@ impl Default for Settings {
             speed_mode: SpeedMode::High,
             prevent_sleep: true,
             start_with_windows: false,
+            check_updates: false,
+            close_to_tray: true,
+            notifications: true,
+            monitor_clipboard: false,
+            category_dirs: BTreeMap::new(),
+            max_retries: 6,
+            schedule: None,
+            allow_torrents: false,
+            seed_torrents: false,
+            torrent_upload_bps: None,
+            media_height: None,
         }
     }
 }
@@ -246,7 +333,33 @@ impl Settings {
         if !std::path::Path::new(&self.download_dir).is_absolute() {
             return Err("Choose an absolute download folder.".into());
         }
-        self.max_concurrent = self.max_concurrent.max(1);
+        self.max_concurrent = self.max_concurrent.clamp(1, 32);
+        if let Some(schedule) = self.schedule {
+            schedule.validate()?;
+        }
+        self.max_retries = self.max_retries.min(6);
+        self.torrent_upload_bps = self
+            .torrent_upload_bps
+            .filter(|n| *n > 0)
+            .map(|n| n.clamp(32 * 1024, 1024 * 1024));
+        if !self.allow_torrents {
+            self.torrent_upload_bps = None;
+        }
+        if self.torrent_upload_bps.is_none() {
+            self.seed_torrents = false;
+        }
+        if let Some(h) = self.media_height
+            && !matches!(h, 480 | 720 | 1080 | 1440 | 2160)
+        {
+            return Err("Choose a supported video resolution.".into());
+        }
+        if self
+            .category_dirs
+            .values()
+            .any(|dir| !std::path::Path::new(dir).is_absolute())
+        {
+            return Err("Choose an absolute folder for each category.".into());
+        }
         self.max_connections_per_download = self.max_connections_per_download.clamp(1, 16);
         if self.speed_limit_enabled && self.speed_limit_bps.unwrap_or_default() == 0 {
             return Err("Enter a positive speed limit in bytes per second.".into());

@@ -55,7 +55,9 @@ impl Failure {
 
     pub fn delay(&self, attempt: u32) -> Option<Duration> {
         let delay = match self.kind {
-            Kind::Retry(Some(d)) => d,
+            // A long wait belongs in the job queue, not in a worker slot.
+            Kind::Retry(Some(d)) if d > Duration::from_secs(10) => return None,
+            Kind::Retry(Some(d)) => d + Duration::from_millis(rand::random_range(0..=150)),
             Kind::Retry(None) => {
                 Duration::from_millis((300_u64 << attempt.min(4)) + rand::random_range(0..=200))
             }
@@ -230,6 +232,7 @@ pub(super) fn client() -> Result<Client, Failure> {
 pub(super) struct Source {
     pub url: Url,
     pub headers: HeaderMap,
+    pub cookies: Arc<Vec<super::DownloadCookie>>,
     pub hosts: Arc<Hosts>,
     pub ceiling: u32,
 }
@@ -241,6 +244,7 @@ pub(super) struct Reply {
 
 pub(super) struct Probe {
     pub result: ProbeResult,
+    pub server_checksum: Option<String>,
     pub validators: Validators,
     pub status: u16,
     // Reuse the probe's full body for servers without range support. Some
@@ -267,6 +271,12 @@ impl Source {
                 .get(url.clone())
                 .headers(headers.clone())
                 .header(ACCEPT_ENCODING, "identity");
+            if !self.cookies.is_empty()
+                && url.origin() == self.url.origin()
+                && let Some(cookie) = super::cookies::header(&self.cookies, &url)
+            {
+                req = req.header(COOKIE, cookie);
+            }
             if let Some((start, end)) = range {
                 req = req.header(RANGE, format!("bytes={start}-{end}"));
                 if let Some(tag) = if_range {
@@ -393,6 +403,7 @@ impl Source {
             ));
         }
         Ok(Probe {
+            server_checksum: super::checksum::from_headers(response.headers(), !resumable),
             result,
             validators,
             status: status.as_u16(),
@@ -495,6 +506,7 @@ mod tests {
         let source = Source {
             url,
             headers: HeaderMap::new(),
+            cookies: Arc::default(),
             hosts: Arc::default(),
             ceiling: 8,
         };

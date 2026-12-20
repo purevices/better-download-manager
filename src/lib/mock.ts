@@ -71,6 +71,17 @@ export function createMockApi(): EngineApi {
     speedMode: "high",
     preventSleep: true,
     startWithWindows: false,
+    checkUpdates: false,
+    closeToTray: true,
+    notifications: true,
+    monitorClipboard: false,
+    maxRetries: 6,
+    categoryDirs: {},
+    schedule: null,
+    allowTorrents: false,
+    seedTorrents: false,
+    torrentUploadBps: null,
+    mediaHeight: null,
   };
 
   const seed: Download[] = [
@@ -242,7 +253,7 @@ export function createMockApi(): EngineApi {
       ensureConnections(sim);
       const actSegs = sim.segments.filter((s) => s.state === "active");
       const wobble = 0.75 + Math.random() * 0.5;
-      const rate = Math.min(sim.target * wobble * modeFactor, share);
+      const rate = Math.min(sim.target * wobble * modeFactor, share, sim.d.speedLimitBps ?? Infinity);
       const perConn = rate / Math.max(1, actSegs.length);
       let got = 0;
       for (const s of actSegs) {
@@ -331,9 +342,12 @@ export function createMockApi(): EngineApi {
     async addDownload(req) {
       const probe = await this.probeUrl(req.url);
       const d = mk({
+        kind: req.kind || "http",
         url: req.url,
-        fileName: req.fileName || probe.fileName,
-        saveDir: req.saveDir || settings.downloadDir,
+        fileName: req.kind === "media" ? (req.fileName || "Video") + ".mkv" : req.fileName || probe.fileName,
+        saveDir: req.saveDir || settings.categoryDirs[probe.category] || settings.downloadDir,
+        speedLimitBps: req.speedLimitBps,
+        expectedChecksum: req.expectedChecksum,
         totalBytes: probe.totalBytes,
         status: req.startPaused ? "paused" : "queued",
         priority: req.priority,
@@ -400,6 +414,14 @@ export function createMockApi(): EngineApi {
         }
       }
     },
+    async setFileLimit(id, rate) {
+      const sim = get(id);
+      sim.d.speedLimitBps = rate;
+      emit({ type: "updated", download: { ...sim.d } });
+    },
+    async verifyDownload() {
+      throw new Error("Local file verification requires the desktop app.");
+    },
     async setPriority(id, priority) {
       const s = get(id);
       s.d.priority = priority;
@@ -451,6 +473,8 @@ export function createMockApi(): EngineApi {
         txRateMbps: 960,
       };
     },
+    async getToolStatus() { return { ytDlp: true, ffmpeg: true, torrents: true }; },
+    async pickTorrent() { return null; },
     async pickFolder(current) {
       return current ?? settings.downloadDir;
     },

@@ -31,6 +31,9 @@ async fn real_download() {
         save_dir: None,
         headers: None,
         referrer: None,
+        speed_limit_bps: None,
+        expected_checksum: None,
+        kind: DownloadKind::Http,
         start_paused: false,
         priority: Priority::Normal,
     };

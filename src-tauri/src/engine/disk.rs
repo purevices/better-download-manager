@@ -23,11 +23,25 @@ pub(super) struct Prepared {
     pub reuse: bool,
 }
 
+pub(super) fn open_identity(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options.open(path)
+}
+
 pub(super) fn owned(record: &Record, path: &Path) -> io::Result<bool> {
     let Some(expected) = &record.file_id else {
         return Ok(false);
     };
-    match File::open(path) {
+    match open_identity(path) {
         Ok(file) => Ok(platform::file_id(&file)? == *expected),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
@@ -148,6 +162,10 @@ pub(super) fn rename(record: &Record) -> io::Result<()> {
 pub(super) fn mark(record: &Record) -> io::Result<()> {
     let d = &record.download;
     let path = final_path(record);
+    if d.kind == super::DownloadKind::Torrent {
+        // Each downloaded file was marked before publishing the directory.
+        return super::torrent::check_files(record, &path, true);
+    }
     retry_sharing(|| {
         if !owned(record, &path)? {
             return Err(io::Error::other("The downloaded file was replaced."));
@@ -170,6 +188,9 @@ pub(super) fn remove_owned(record: &Record) -> io::Result<()> {
     retry_sharing(|| {
         for path in [final_path(record), record.download.part()] {
             if owned(record, &path)? {
+                if record.download.kind == super::DownloadKind::Torrent {
+                    return super::torrent::remove_files(record, &path);
+                }
                 return fs::remove_file(&path);
             }
         }

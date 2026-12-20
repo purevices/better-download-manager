@@ -47,6 +47,8 @@ pub struct Fixture {
     pub delay_ms: AtomicU64,
     pub expired: AtomicU16,
     pub failed_once: AtomicBool,
+    slots: Arc<tokio::sync::Semaphore>,
+    pub throttled: AtomicUsize,
     pub log: Mutex<Vec<Request>>,
     pub redirect: Mutex<String>,
 }
@@ -71,6 +73,8 @@ impl Server {
             delay_ms: AtomicU64::new(delay_ms),
             expired: AtomicU16::new(0),
             failed_once: AtomicBool::new(false),
+            slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            throttled: AtomicUsize::new(0),
             log: Mutex::new(Vec::new()),
             redirect: Mutex::new("/file".to_string()),
         });
@@ -101,6 +105,9 @@ impl Server {
             save_dir: None,
             headers: None,
             referrer: None,
+            speed_limit_bps: None,
+            expected_checksum: None,
+            kind: DownloadKind::Http,
             start_paused: false,
             priority: Priority::Normal,
             connections: Some(2),
@@ -202,6 +209,13 @@ async fn handler(
     if path == "/forbidden" {
         return empty(403);
     }
+    if path == "/recover-job" && state.log.lock().len() <= 5 {
+        return response
+            .status(503)
+            .header(RETRY_AFTER, "0")
+            .body(Body::empty())
+            .unwrap();
+    }
     if path == "/error" {
         return empty(500);
     }
@@ -221,6 +235,20 @@ async fn handler(
             .body(Body::empty())
             .expect("long backoff");
     }
+    // Hold the permit until the body finishes or the client drops it.
+    let slot = if part && path == "/capped" {
+        let Ok(permit) = state.slots.clone().try_acquire_owned() else {
+            state.throttled.fetch_add(1, SeqCst);
+            return response
+                .status(429)
+                .header(RETRY_AFTER, "1")
+                .body(Body::empty())
+                .unwrap();
+        };
+        Some(permit)
+    } else {
+        None
+    };
     let payload = state.payload.lock().clone();
     let total = payload.len();
     if part && range.is_some_and(|(start, _)| start != 0 && start != total / 2) {
@@ -256,6 +284,18 @@ async fn handler(
         CONTENT_DISPOSITION,
         "attachment; filename=wrong; filename*=UTF-8''test%20file.zip",
     );
+    if path == "/checksum" || path == "/wrong-checksum" {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let hash = Sha256::digest(if path == "/checksum" {
+            &payload[..]
+        } else {
+            b"wrong"
+        });
+        response = response.header(
+            "repr-digest",
+            format!("sha-256=:{}:", STANDARD.encode(hash)),
+        );
+    }
     if path != "/unvalidated" {
         response = response.header(LAST_MODIFIED, "Wed, 21 Oct 2015 07:28:00 GMT");
     }
@@ -311,32 +351,32 @@ async fn handler(
     if delay == 0 && path != "/chunked" && !reset && !stall {
         return response.body(Body::from(data)).expect("full body");
     }
-    let stream = stream::unfold((data, 0), move |(data, offset)| {
+    let stream = stream::unfold((data, 0, slot), move |(data, offset, slot)| {
         let tail_stall = tail_stall.clone();
         async move {
-        if offset >= data.len() {
-            return None;
-        }
-        if offset > 0 && reset {
-            return Some((
-                Err(io::Error::new(io::ErrorKind::ConnectionReset, "test reset")),
-                (data, usize::MAX),
-            ));
-        }
-        if offset > 0 && stall {
-            sleep(Duration::from_secs(60)).await;
-        }
-        if let Some((start, total, state)) = &tail_stall
-            && start + offset >= total - 3 * MIB / 2
-            && !state.failed_once.swap(true, SeqCst)
-        {
-            sleep(Duration::from_secs(60)).await;
-        }
-        if delay > 0 {
-            sleep(Duration::from_millis(delay)).await;
-        }
-        let end = data.len().min(offset + CHUNK);
-        Some((Ok(data.slice(offset..end)), (data, end)))
+            if offset >= data.len() {
+                return None;
+            }
+            if offset > 0 && reset {
+                return Some((
+                    Err(io::Error::new(io::ErrorKind::ConnectionReset, "test reset")),
+                    (data, usize::MAX, slot),
+                ));
+            }
+            if offset > 0 && stall {
+                sleep(Duration::from_secs(60)).await;
+            }
+            if let Some((start, total, state)) = &tail_stall
+                && start + offset >= total - 3 * MIB / 2
+                && !state.failed_once.swap(true, SeqCst)
+            {
+                sleep(Duration::from_secs(60)).await;
+            }
+            if delay > 0 {
+                sleep(Duration::from_millis(delay)).await;
+            }
+            let end = data.len().min(offset + CHUNK);
+            Some((Ok(data.slice(offset..end)), (data, end, slot)))
         }
     });
     response

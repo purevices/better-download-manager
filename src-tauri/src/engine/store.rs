@@ -1,4 +1,4 @@
-use super::{Download, Headers, Settings, http::Validators, live::Span};
+use super::{Download, DownloadCookie, Headers, Settings, http::Validators, live::Span};
 use crate::platform;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -7,6 +7,13 @@ use std::{
     path::Path,
     time::Duration,
 };
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct TorrentFile {
+    pub path: std::path::PathBuf,
+    pub len: u64,
+    pub id: String,
+}
 
 // This is the durable view. Live values are overlaid only for IPC. A priority
 // change, for example, must never save a received-but-unflushed byte count.
@@ -17,6 +24,16 @@ pub(super) struct Record {
     pub validators: Validators,
     // Preserve the base name when a collision changes the reserved name.
     pub preferred_name: Option<String>,
+    #[serde(default)]
+    pub auto_folder: bool,
+    #[serde(default)]
+    pub torrent_hash: Option<String>,
+    #[serde(default)]
+    pub torrent_files: Vec<TorrentFile>,
+    #[serde(default)]
+    pub media_height: Option<u32>,
+    #[serde(default)]
+    pub media_tracks: Vec<super::media::Cache>,
     pub connections: Option<u32>,
     pub file_id: Option<String>,
     pub pending_name: Option<String>,
@@ -26,14 +43,27 @@ pub(super) struct Record {
     pub protected_headers: Vec<u8>,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum Session {
+    Legacy(Headers),
+    Browser {
+        headers: Headers,
+        cookies: Vec<DownloadCookie>,
+    },
+}
+
 impl Record {
-    pub fn headers(&self) -> Result<Option<Headers>, String> {
+    pub fn session(&self) -> Result<(Headers, Vec<DownloadCookie>), String> {
         if self.protected_headers.is_empty() {
-            return Ok(None);
+            return Ok(Default::default());
         }
         let bytes = platform::protect_header_bytes(&self.protected_headers, false)
             .map_err(|e| format!("Could not read saved request headers: {e}"))?;
-        serde_json::from_slice(&bytes).map(Some).map_err(db_error)
+        Ok(match serde_json::from_slice(&bytes).map_err(db_error)? {
+            Session::Legacy(headers) => (headers, Vec::new()),
+            Session::Browser { headers, cookies } => (headers, cookies),
+        })
     }
 
     pub fn set_progress(&mut self, spans: Vec<Span>) {
@@ -49,11 +79,15 @@ impl Record {
     }
 }
 
-pub(super) fn seal_headers(input: Option<&Headers>) -> Result<Vec<u8>, String> {
-    let Some(headers) = input.filter(|h| !h.is_empty()) else {
+pub(super) fn seal_headers(
+    input: Option<&Headers>,
+    cookies: Vec<DownloadCookie>,
+) -> Result<Vec<u8>, String> {
+    let headers = input.cloned().unwrap_or_default();
+    if headers.is_empty() && cookies.is_empty() {
         return Ok(Vec::new());
-    };
-    let bytes = serde_json::to_vec(headers).map_err(db_error)?;
+    }
+    let bytes = serde_json::to_vec(&Session::Browser { headers, cookies }).map_err(db_error)?;
     platform::protect_header_bytes(&bytes, true)
         .map_err(|e| format!("Could not protect request headers: {e}"))
 }

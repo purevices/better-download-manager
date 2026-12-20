@@ -1,0 +1,81 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install chromium
+      - run: npx playwright test
+      - run: npm run test:extension
+      - run: npm run package:extensions
+      - run: cargo fmt --check
+        working-directory: src-tauri
+      - run: cargo clippy --locked --features ipc-tests --all-targets -- -D warnings
+        working-directory: src-tauri
+      - run: cargo test --locked --features ipc-tests
+        working-directory: src-tauri
+      - run: cargo test --locked --no-default-features
+        working-directory: src-tauri
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extensions
+          path: dist-release/*/extensions/*.zip
+          if-no-files-found: error
+
+  package:
+    needs: test
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: ./packaging/build.ps1 -Arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist-release/*/${{ matrix.arch }}/*
+          if-no-files-found: error
+  metadata:
+    needs: package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+      - run: node packaging/metadata.mjs packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-metadata
+          path: |
+            packages/SHA256SUMS.txt
+            packages/winget

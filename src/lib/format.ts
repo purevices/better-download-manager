@@ -1,4 +1,5 @@
-import type { Category } from "./types";
+import { tr, locale } from "./appearance";
+import type { Category, Download } from "./types";
 
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
 
@@ -41,28 +42,35 @@ export function formatEta(secs: number | null | undefined): string {
   return `${s}s`;
 }
 
-const dateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-const fullFmt = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
+function makeDates(language: string) {
+  return {
+    language,
+    date: new Intl.DateTimeFormat(language, { month: "short", day: "numeric" }),
+    time: new Intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit" }),
+    full: new Intl.DateTimeFormat(language, {
+      month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+    }),
+  };
+}
+
+let current = makeDates(locale());
+function dates() {
+  if (current.language !== locale()) current = makeDates(locale());
+  return current;
+}
 
 export function formatAdded(ms: number): string {
   const d = new Date(ms);
   const today = new Date();
-  if (d.toDateString() === today.toDateString()) return timeFmt.format(d);
+  if (d.toDateString() === today.toDateString()) return dates().time.format(d);
   const y = new Date(today);
   y.setDate(today.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return "Yesterday";
-  return dateFmt.format(d);
+  if (d.toDateString() === y.toDateString()) return tr("Yesterday");
+  return dates().date.format(d);
 }
 
 export function formatFullDate(ms: number | null): string {
-  return ms == null ? "—" : fullFmt.format(new Date(ms));
+  return ms == null ? "—" : dates().full.format(new Date(ms));
 }
 
 export function hostOf(url: string | null | undefined): string {
@@ -95,4 +103,16 @@ export function categoryFromName(name: string): Category {
 export function percent(done: number, total: number | null): number | null {
   if (!total || total <= 0) return null;
   return Math.max(0, Math.min(100, (done / total) * 100));
+}
+
+export function downloadPercent(d: Download) {
+  if (d.kind === "media" && d.fragmentCount && d.status !== "completed") {
+    return percent(d.fragmentsDone || 0, d.fragmentCount);
+  }
+  return percent(d.downloadedBytes, d.totalBytes);
+}
+
+export function checksumWarning(d: Download): boolean {
+  const expected = d.expectedChecksum || d.serverChecksum;
+  return !!d.checksum && !!expected && d.checksum !== expected;
 }

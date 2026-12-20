@@ -9,6 +9,10 @@ const DEFAULT_SETTINGS = {
   fallbackToBrowser: true,
   showNotifications: true,
   excludedDomains: [],
+  fileTypes: [],
+  excludedAddresses: [],
+  captureViewable: true,
+  trackForms: true,
 };
 
 const SKIP_SCHEMES = /^(data|blob|chrome|chrome-extension|edge|brave|about|file|javascript|view-source):/i;
@@ -37,17 +41,17 @@ let recentRefreshMap = new Map(); // downloadId -> pending refresh match metadat
 
 async function loadSettings() {
   try {
-    const stored = await chrome.storage.local.get("bdmCaptureSettings");
+    const stored = await (globalThis.browser || chrome).storage.local.get("bdmCaptureSettings");
     settingsCache = { ...DEFAULT_SETTINGS, ...(stored.bdmCaptureSettings || {}) };
   } catch {
-    settingsCache = { ...DEFAULT_SETTINGS };
+    settingsCache = { ...DEFAULT_SETTINGS, autoCapture: false, forwardCookies: false };
   }
   return settingsCache;
 }
 
 async function saveSettings(patch) {
   settingsCache = { ...settingsCache, ...patch };
-  await chrome.storage.local.set({ bdmCaptureSettings: settingsCache });
+  await (globalThis.browser || chrome).storage.local.set({ bdmCaptureSettings: settingsCache });
   updateBadge();
   return settingsCache;
 }
@@ -168,6 +172,8 @@ function isExcludedUrl(rawUrl) {
     return true;
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return true;
+  if (parsed.username || parsed.password) return true;
+  if (settingsCache.excludedAddresses.some((rule) => glob(rule, rawUrl))) return true;
   const host = parsed.hostname.toLowerCase();
   return (settingsCache.excludedDomains || []).some((d) => {
     const clean = String(d || "").trim().toLowerCase().replace(/^\.+/, "");
@@ -182,24 +188,69 @@ function baseFileName(filePath) {
   return name && name.trim() ? name.trim() : null;
 }
 
-async function gatherCookies(urls) {
-  if (!settingsCache.forwardCookies) return null;
-  const map = new Map();
-  for (const raw of urls) {
-    if (!raw || !/^https?:/i.test(raw)) continue;
+// Linear wildcard matching: literal text except for '*'. Do not construct
+// unbounded regular expressions from a user's URL or filename pattern.
+function glob(pattern, value) {
+  const parts = pattern.trim().toLowerCase().split("*");
+  const text = value.toLowerCase();
+  if (parts.length === 1) return text === parts[0];
+  const first = parts.shift(), last = parts.pop();
+  if (!text.startsWith(first) || !text.endsWith(last)) return false;
+  let offset = first.length;
+  for (const part of parts) {
+    const i = text.indexOf(part, offset);
+    if (i === -1) return false;
+    offset = i + part.length;
+  }
+  return offset <= text.length - last.length;
+}
+
+function allowsFile(item, target) {
+  const name = baseFileName(item.filename) || baseFileName(new URL(target).pathname) || "";
+  if (!settingsCache.captureViewable &&
+      (/^(?:audio\/|video\/|application\/pdf)/i.test(item.mime || "") ||
+       /\.(?:pdf|mp3|wav|ogg|mp4|webm|m4a|mov)$/i.test(name))) return false;
+  return !settingsCache.fileTypes.length || settingsCache.fileTypes.some((rule) =>
+    glob(rule.includes("*") ? rule : "*." + rule.replace(/^\./, ""), name));
+}
+
+function safeReferrer(raw, target) {
+  if (!settingsCache.forwardCookies || !raw) return null;
+  try {
+    const url = new URL(raw);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return null;
+    if (url.protocol === "https:" && !target.startsWith("https:")) return null;
+    url.hash = "";
+    return url.origin === new URL(target).origin ? url.href : url.origin + "/";
+  } catch {
+    return null;
+  }
+}
+
+async function gatherCookies(target, referrer, storeId) {
+  if (!settingsCache.forwardCookies) return [];
+  // Request cookies only for the URL the app will actually fetch. Never merge
+  // cookies belonging to different redirect origins or private containers.
+  const query = { url: target, ...(storeId ? { storeId } : {}) };
+  const requests = [query];
+  if (referrer && !globalThis.browser) {
+    requests.push({ ...query, partitionKey: { topLevelSite: new URL(referrer).origin } });
+  }
+  const cookies = new Map();
+  for (const request of requests) {
     try {
-      const list = await chrome.cookies.getAll({ url: raw });
-      for (const c of list) {
-        if (c.name && !map.has(c.name)) {
-          map.set(c.name, `${c.name}=${c.value}`);
-        }
+      for (const c of await (globalThis.browser || chrome).cookies.getAll(request)) {
+        if (!c.name || (c.partitionKey && !request.partitionKey)) continue;
+        if (c.sameSite === "strict" && referrer && new URL(referrer).hostname !== new URL(target).hostname) continue;
+        const key = JSON.stringify([c.name, c.domain, c.path, c.partitionKey || null]);
+        cookies.set(key, { name: c.name, value: c.value, domain: c.domain, path: c.path,
+          secure: c.secure, hostOnly: c.hostOnly, expirationDate: c.expirationDate ?? null });
       }
     } catch {
-      // Cookie access may fail on restricted URLs.
+      // Missing host permission or partition support: never broaden the query.
     }
   }
-  if (!map.size) return null;
-  return Array.from(map.values()).join("; ");
+  return [...cookies.values()];
 }
 
 function notify(title, message) {
@@ -252,7 +303,7 @@ function findRefreshCandidate(url, fileName) {
       recentRefreshMap.delete(id);
       continue;
     }
-    if ((host && info.host === host) || (lowerName && info.fileName === lowerName)) {
+    if (host && info.host === host && lowerName && info.fileName === lowerName) {
       recentRefreshMap.delete(id);
       return id;
     }
@@ -273,23 +324,27 @@ function findRefreshCandidate(url, fileName) {
   return null;
 }
 
-async function buildCapturePayload({ url, finalUrl, fileName, referrer, mime, totalBytes, refreshId }) {
-  const cookies = await gatherCookies([finalUrl, url].filter(Boolean));
+async function buildCapturePayload({ url, finalUrl, fileName, referrer, mime, totalBytes, refreshId, storeId, media }) {
+  const target = finalUrl || url;
+  const referer = safeReferrer(referrer, target);
+  const cookieJar = await gatherCookies(target, referer, storeId);
   const payload = {
     url,
     finalUrl: finalUrl || null,
     fileName: fileName || null,
-    referrer: referrer || null,
+    referrer: referer,
     mime: mime || null,
     totalBytes: typeof totalBytes === "number" && totalBytes > 0 ? totalBytes : null,
     userAgent: navigator.userAgent || null,
-    cookies,
+    cookieJar,
+    media: media === true,
     refreshId: refreshId || null,
   };
   return payload;
 }
 
 async function captureAndSend(details, { silentIfOffline = false } = {}) {
+  await settingsReady;
   const payload = await buildCapturePayload(details);
   const res = await sendNative("capture_download", payload, 12000);
   if (res && res.download) {
@@ -312,99 +367,110 @@ async function captureAndSend(details, { silentIfOffline = false } = {}) {
 // ── Download Interception ───────────────────────────────────────────────────
 
 const handledIds = new Set();
+const bypasses = new Map();
+const forms = new Map();
+const downloadsApi = (globalThis.browser || chrome).downloads;
 
-chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
-  // Always keep suggest safe if we don't take over.
-  const finalize = () => {
+function urlKey(url) {
+  return String(url || "").split("#", 1)[0];
+}
+
+function remember(map, url, ttl) {
+  for (const [key, until] of map) if (until < Date.now()) map.delete(key);
+  map.set(urlKey(url), Date.now() + ttl);
+  if (map.size > 128) map.delete(map.keys().next().value);
+}
+
+function consume(map, url) {
+  const key = urlKey(url);
+  const until = map.get(key);
+  map.delete(key);
+  return until > Date.now();
+}
+
+// Only observe the method and URL of the response. A POST can charge a card
+// or create an export: the browser owns that response, never replay the form.
+chrome.webRequest.onHeadersReceived.addListener(({ method, url, incognito }) => {
+  if (!incognito && method === "POST") remember(forms, url, 30000);
+}, { urls: ["http://*/*", "https://*/*"] });
+
+async function followForm(item) {
+  const token = crypto.randomUUID();
+  let first = true;
+  for (;;) {
+    const [row] = await downloadsApi.search({ id: item.id });
+    if (!row) return;
+    const done = row.state !== "in_progress";
+    const payload = { token, name: baseFileName(row.filename) || "Browser download",
+      received: Math.max(0, row.bytesReceived || 0), total: Math.max(0, row.totalBytes || 0),
+      status: row.paused && !done ? "paused" : row.state };
+    await sendNative(first ? "browser_start" : "browser_progress", payload, 12000);
+    if (done) return;
+    first = false;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+async function intercept(item) {
+  await settingsReady;
+  if (!settingsCache.autoCapture || handledIds.has(item.id) || item.incognito || item.paused ||
+      (item.state && item.state !== "in_progress")) return;
+  const targetUrl = item.finalUrl || item.url;
+  if (consume(bypasses, item.url) || consume(bypasses, targetUrl)) return;
+  if (isExcludedUrl(targetUrl) || isExcludedUrl(item.url) ||
+      (item.referrer && /^https?:/i.test(item.referrer) && isExcludedUrl(item.referrer)) ||
+      !allowsFile(item, targetUrl)) return;
+  const minBytes = Number(settingsCache.minSizeBytes || 0);
+  if (minBytes > 0 && item.totalBytes > 0 && item.totalBytes < minBytes) return;
+
+  handledIds.add(item.id);
+  if (handledIds.size > 500) handledIds.delete(handledIds.values().next().value);
+  if (consume(forms, targetUrl) || item.method === "POST") {
+    if (settingsCache.trackForms) void followForm(item).catch(() => {});
+    return;
+  }
+  const fileName = baseFileName(item.filename);
+  const refreshId = findRefreshCandidate(targetUrl, fileName);
+  let paused = false;
+  try {
     try {
-      suggest();
+      await downloadsApi.pause(item.id);
+      paused = true;
     } catch {
-      // Already called or download canceled.
+      // Firefox has no filename gate. Don't take over an unpausable transfer.
+      if (!onDeterminingFilename) return;
     }
-  };
-
-  // A download can wake the service worker; decide only once the user's saved
-  // capture settings are loaded, not on the defaults.
-  (async () => {
-    await settingsReady;
-
-    if (!settingsCache.autoCapture || handledIds.has(item.id)) {
-      finalize();
-      return;
-    }
-
-    const targetUrl = item.finalUrl || item.url;
-    if (isExcludedUrl(targetUrl)) {
-      finalize();
-      return;
-    }
-
-    // Skip already-known tiny files if a min size threshold is configured.
-    const minBytes = Number(settingsCache.minSizeBytes || 0);
-    if (minBytes > 0 && item.totalBytes > 0 && item.totalBytes < minBytes) {
-      finalize();
-      return;
-    }
-
-    handledIds.add(item.id);
-    // Keep set bounded.
-    if (handledIds.size > 500) {
-      const first = handledIds.values().next().value;
-      handledIds.delete(first);
-    }
-
-    const fileName = baseFileName(item.filename);
-    const refreshId = findRefreshCandidate(targetUrl, fileName);
-
+    const res = await captureAndSend({
+      url: item.url, finalUrl: item.finalUrl || null, fileName, storeId: item.cookieStoreId,
+      referrer: item.referrer || null, mime: item.mime || null,
+      totalBytes: item.totalBytes > 0 ? item.totalBytes : null, refreshId,
+    });
+    if (!res?.download) throw new Error("Desktop app did not accept the download.");
     try {
-      // Keep the browser copy paused while checking with the app so we don't waste bandwidth.
-      try {
-        await chrome.downloads.pause(item.id);
-      } catch {
-        // Ignore if not pausable yet.
-      }
-
-      const res = await captureAndSend({
-        url: item.url,
-        finalUrl: item.finalUrl || null,
-        fileName,
-        referrer: item.referrer || null,
-        mime: item.mime || null,
-        totalBytes: item.totalBytes > 0 ? item.totalBytes : null,
-        refreshId,
-      });
-
-      if (res && res.download) {
-        try {
-          await chrome.downloads.cancel(item.id);
-        } catch {
-          // May already be gone.
-        }
-        try {
-          await chrome.downloads.erase({ id: item.id });
-        } catch {
-          // Ignore erase failures.
-        }
-        finalize();
-        return;
-      }
-      throw new Error("Desktop app did not accept the download.");
-    } catch (e) {
-      if (settingsCache.fallbackToBrowser) {
-        try {
-          await chrome.downloads.resume(item.id);
-        } catch {
-          // Ignore.
-        }
-      } else {
-        notify("Capture failed", String(e?.message || e));
-      }
-      finalize();
+      await downloadsApi.cancel(item.id);
+      await downloadsApi.erase({ id: item.id });
+    } catch {
+      // Never erase a browser transfer if cancel failed.
     }
-  })();
+  } catch (e) {
+    if (paused && settingsCache.fallbackToBrowser) {
+      try { await downloadsApi.resume(item.id); } catch { /* already ended */ }
+    } else {
+      notify("Capture failed", String(e?.message || e));
+    }
+  }
+}
 
-  return true;
-});
+// Chrome lets the service worker delay the filename decision. Firefox exposes onCreated.
+const { onDeterminingFilename } = chrome.downloads;
+if (onDeterminingFilename) {
+  onDeterminingFilename.addListener((item, suggest) => {
+    void intercept(item).catch(() => {}).finally(() => suggest());
+    return true;
+  });
+} else {
+  chrome.downloads.onCreated.addListener((item) => { void intercept(item).catch(() => {}); });
+}
 
 // ── Context Menus ───────────────────────────────────────────────────────────
 
@@ -425,13 +491,14 @@ function setupContextMenus() {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const url = info.linkUrl || info.srcUrl;
-  if (!url || SKIP_SCHEMES.test(url)) return;
+  if (!url || tab?.incognito || !/^https?:\/\//i.test(url)) return;
   try {
     await captureAndSend({
       url,
       finalUrl: null,
       fileName: null,
       referrer: info.pageUrl || tab?.url || null,
+      storeId: tab?.cookieStoreId,
       mime: null,
       totalBytes: null,
     });
@@ -442,7 +509,14 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
 // ── Popup / Message Bridge ──────────────────────────────────────────────────
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (sender.id !== chrome.runtime.id) return false;
+  if (sender.tab && msg?.type === "bypass_once" && /^https?:\/\//i.test(msg.url)) {
+    remember(bypasses, msg.url, 8000);
+    sendResponse({ ok: true });
+    return false;
+  }
+  if (sender.url?.split(/[?#]/, 1)[0] !== chrome.runtime.getURL("popup.html")) return false;
   (async () => {
     await loadSettings();
     switch (msg?.type) {
@@ -450,8 +524,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         await syncState();
         let activeTabUrl = null;
         try {
-          const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-          activeTabUrl = tab?.url && /^https?:/i.test(tab.url) ? tab.url : null;
+          const [tab] = await (globalThis.browser || chrome).tabs.query({ active: true, currentWindow: true });
+          activeTabUrl = !tab?.incognito && tab?.url && /^https?:/i.test(tab.url) ? tab.url : null;
         } catch {
           activeTabUrl = null;
         }
@@ -481,6 +555,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           url,
           finalUrl: null,
           fileName: msg.fileName || null,
+          media: msg.media === true && /\.(m3u8|mpd)$/i.test(new URL(url).pathname),
+          storeId: msg.storeId || undefined,
           referrer: msg.referrer || null,
           mime: null,
           totalBytes: null,
@@ -502,7 +578,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             fileName: d.fileName.toLowerCase(),
             ts: Date.now(),
           });
-          const target = d.webPage || d.url;
+          const source = await sendNative("refresh_source", { id: d.id });
+          const target = source?.url;
           if (target && /^https?:/i.test(target)) {
             await chrome.tabs.create({ url: target });
           }

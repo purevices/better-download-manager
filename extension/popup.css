@@ -927,3 +927,16 @@ input {
     transition-duration: 0.01ms !important;
   }
 }
+
+#view-capture > * { flex-shrink: 0; }
+#rules-form { display: grid; gap: 8px; }
+#rules-form textarea { height: auto; resize: vertical; font: inherit; }
+#rules-form .btn { justify-self: end; }
+
+#page-files { flex: none; margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; }
+#page-files summary { cursor: pointer; padding: 4px 0; }
+.page-tools, #page-list label { display: flex; gap: 8px; align-items: center; margin: 5px 0; }
+.page-tools .input { min-width: 0; flex: 1; color-scheme: dark; }
+#page-list { max-height: 100px; overflow: auto; margin: 6px 0; }
+#page-list span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#page-list input { accent-color: white; }

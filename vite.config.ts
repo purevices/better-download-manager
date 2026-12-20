@@ -13,6 +13,13 @@ export default defineConfig({
   envPrefix: ["VITE_", "TAURI_ENV_*"],
   build: {
     target: "chrome120",
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [{ name: "messages", test: /[\\/]src[\\/]lib[\\/]messages\.ts$/ }],
+        },
+      },
+    },
     sourcemap: false,
   },
 });

@@ -1,3 +1,4 @@
+import { tr } from "../lib/appearance";
 import { useStore, setState } from "../lib/store";
 import { actions } from "../lib/actions";
 import { askDelete } from "./ConfirmDialog";
@@ -19,29 +20,29 @@ export function RowMenu({ target, onClose }: { target: { id: string; anchor: Anc
       {d && (
         <>
           {done ? (
-            <MenuItem icon={<Icon.Open size={15} />} label="Open" hint="Enter" onSelect={close(() => actions.open(d.id))} />
+            <MenuItem icon={<Icon.Open size={15} />} label={tr("Open")} hint="Enter" onSelect={close(() => actions.open(d.id))} />
           ) : running ? (
-            <MenuItem icon={<Icon.Pause size={13} />} label="Pause" hint="Space" onSelect={close(() => actions.pause(d.id))} />
+            <MenuItem icon={<Icon.Pause size={13} />} label={tr("Pause")} hint={tr("Space")} onSelect={close(() => actions.pause(d.id))} />
           ) : d.status === "needs_refresh" ? (
-            <MenuItem icon={<Icon.Link size={15} />} label="Refresh link…" onSelect={close(() => setState({ refreshId: d.id }))} />
+            <MenuItem icon={<Icon.Link size={15} />} label={tr("Refresh link…")} onSelect={close(() => setState({ refreshId: d.id }))} />
           ) : (
             <MenuItem
               icon={d.status === "error" ? <Icon.Retry size={15} /> : <Icon.Play size={13} />}
-              label={d.status === "error" ? "Retry" : "Resume"}
-              hint="Space"
+              label={d.status === "error" ? tr("Retry") : tr("Resume")}
+              hint={tr("Space")}
               onSelect={close(() => actions.resume(d.id))}
             />
           )}
-          <MenuItem icon={<Icon.Folder size={15} />} label="Show in folder" onSelect={close(() => actions.showInFolder(d.id))} />
-          <MenuItem icon={<Icon.Copy size={15} />} label="Copy link" onSelect={close(() => actions.copyLink(d.id))} />
+          <MenuItem icon={<Icon.Folder size={15} />} label={tr("Show in folder")} onSelect={close(() => actions.showInFolder(d.id))} />
+          <MenuItem icon={<Icon.Copy size={15} />} label={tr("Copy link")} onSelect={close(() => actions.copyLink(d.id))} />
           {!done && (
             <>
               <MenuSeparator />
-              <MenuLabel>Priority</MenuLabel>
+              <MenuLabel>{tr("Priority")}</MenuLabel>
               {(["high", "normal", "low"] as Priority[]).map((p) => (
                 <MenuItem
                   key={p}
-                  label={p[0].toUpperCase() + p.slice(1)}
+                  label={tr(p[0].toUpperCase() + p.slice(1))}
                   checked={d.priority === p}
                   onSelect={close(() => actions.setPriority(d.id, p))}
                 />
@@ -49,8 +50,8 @@ export function RowMenu({ target, onClose }: { target: { id: string; anchor: Anc
             </>
           )}
           <MenuSeparator />
-          <MenuItem icon={<Icon.X size={15} />} label="Remove from list" onSelect={close(() => actions.remove([d.id], false))} />
-          <MenuItem icon={<Icon.Trash size={15} />} label="Delete file" danger onSelect={close(() => askDelete([d.id]))} />
+          <MenuItem icon={<Icon.X size={15} />} label={tr("Remove from list")} onSelect={close(() => actions.remove([d.id], false))} />
+          <MenuItem icon={<Icon.Trash size={15} />} label={tr("Delete file")} danger onSelect={close(() => askDelete([d.id]))} />
         </>
       )}
     </Popover>

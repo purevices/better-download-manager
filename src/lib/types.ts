@@ -14,7 +14,21 @@ export type Priority = "low" | "normal" | "high";
 export type Category = "video" | "audio" | "archive" | "program" | "document" | "image" | "other";
 export type SpeedMode = "low" | "medium" | "high";
 
+export type DownloadKind = "http" | "media" | "torrent";
+
+export interface ToolStatus {
+  ytDlp: boolean;
+  ffmpeg: boolean;
+  torrents: boolean;
+}
+
 export interface Download {
+  kind?: DownloadKind;
+  fragmentCount?: number | null;
+  uploadedBytes?: number;
+  uploadSpeedBps?: number;
+  seeding?: boolean;
+  fragmentsDone?: number;
   id: string;
   url: string;
   finalUrl: string | null;
@@ -34,9 +48,17 @@ export interface Download {
   addedAt: number;
   completedAt: number | null;
   webPage: string | null;
+  expectedChecksum?: string | null;
+  checksum?: string | null;
+  serverChecksum?: string | null;
+  speedLimitBps?: number | null;
+  retryAt?: number | null;
+  retryCount?: number;
 }
 
 export interface ProgressUpdate {
+  uploadedBytes?: number;
+  uploadSpeedBps?: number;
   id: string;
   downloadedBytes: number;
   totalBytes: number | null;
@@ -47,6 +69,7 @@ export interface ProgressUpdate {
 }
 
 export type EngineEvent =
+  | { type: "settingsChanged"; settings: Settings }
   | { type: "snapshot"; downloads: Download[] }
   | { type: "progress"; updates: ProgressUpdate[]; globalDownBps: number; globalUpBps: number }
   | { type: "added"; download: Download }
@@ -88,6 +111,7 @@ export interface ProbeResult {
 }
 
 export interface AddDownloadRequest {
+  kind?: DownloadKind;
   url: string;
   fileName: string | null;
   saveDir: string | null;
@@ -96,6 +120,14 @@ export interface AddDownloadRequest {
   startPaused: boolean;
   priority: Priority;
   connections: number | null;
+  expectedChecksum?: string | null;
+  speedLimitBps?: number | null;
+}
+
+export interface Schedule {
+  start: number;
+  stop: number;
+  wake: boolean;
 }
 
 export interface Settings {
@@ -107,6 +139,17 @@ export interface Settings {
   speedMode: SpeedMode;
   preventSleep: boolean;
   startWithWindows: boolean;
+  checkUpdates: boolean;
+  closeToTray: boolean;
+  notifications: boolean;
+  monitorClipboard: boolean;
+  maxRetries: number;
+  categoryDirs: Partial<Record<Category, string>>;
+  schedule: Schedule | null;
+  allowTorrents: boolean;
+  seedTorrents: boolean;
+  torrentUploadBps: number | null;
+  mediaHeight: number | null;
 }
 
 export interface WifiInfo {
@@ -135,6 +178,7 @@ export interface ExtensionStatus {
   lastSeenMs: number | null;
   lastExtensionId: string | null;
   extensionDir: string;
+  firefoxDir?: string;
   manifestPath: string;
   extensionId: string;
   customExtensionIds: string[];

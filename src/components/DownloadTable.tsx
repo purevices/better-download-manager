@@ -1,9 +1,10 @@
 import { memo, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { tr, useLanguage } from "../lib/appearance";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { getState, setState, useStore, visibleIds, type SortKey } from "../lib/store";
 import { actions } from "../lib/actions";
-import { formatAdded, formatBytes, formatEta, hostOf, percent } from "../lib/format";
+import { formatAdded, formatBytes, formatEta, hostOf, checksumWarning, downloadPercent } from "../lib/format";
 import { spring, fade } from "../lib/motion";
 import type { Download } from "../lib/types";
 import { FileGlyph, Icon } from "./Icons";
@@ -27,6 +28,7 @@ export function useVisibleIds() {
 export function DownloadTable() {
   const ids = useVisibleIds();
   const ready = useStore((s) => s.ready);
+  const focusedId = useStore((s) => s.focusedId);
   const parentRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ id: string; anchor: Anchor } | null>(null);
 
@@ -38,24 +40,33 @@ export function DownloadTable() {
     getItemKey: (i) => ids[i],
   });
 
+  const items = virtualizer.getVirtualItems();
+  const focused = items.find((v) => ids[v.index] === focusedId);
   return (
-    <div className="table">
+    <div className="table"
+      role="grid"
+      aria-rowcount={ids.length + 1}
+      aria-colcount={7}
+      aria-label={tr("Downloads")}
+      aria-multiselectable="true"
+      aria-activedescendant={focused ? "download-" + focusedId : undefined}
+      tabIndex={0}
+      onKeyDown={(e) => onTableKey(e, ids, (index) => virtualizer.scrollToIndex(index, { align: "auto" }))}
+    >
       <TableHeader ids={ids} />
       <div
         className="table__body"
         ref={parentRef}
-        tabIndex={0}
-        onKeyDown={(e) => onTableKey(e, ids)}
-        aria-label="Downloads"
-        role="grid"
+        role={ids.length ? "rowgroup" : undefined}
       >
         {ready && ids.length === 0 ? (
           <EmptyState />
         ) : (
           <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
-            {virtualizer.getVirtualItems().map((v) => (
+            {items.map((v) => (
               <Row
                 key={v.key as string}
+                rowIndex={v.index + 2}
                 id={ids[v.index]}
                 y={v.start}
                 onMenu={(anchor) => setMenu({ id: ids[v.index], anchor })}
@@ -69,18 +80,21 @@ export function DownloadTable() {
   );
 }
 
-function onTableKey(e: React.KeyboardEvent, ids: string[]) {
+function onTableKey(e: React.KeyboardEvent, ids: string[], scroll: (index: number) => void) {
+  if (e.target !== e.currentTarget || !ids.length) return;
   const s = getState();
   const i = s.focusedId ? ids.indexOf(s.focusedId) : -1;
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+  if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
     e.preventDefault();
-    const next = ids[Math.max(0, Math.min(ids.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
-    if (next) setState({ focusedId: next });
-  } else if (e.key === " " && s.focusedId) {
+    const index = e.key === "Home" ? 0 : e.key === "End" ? ids.length - 1 :
+      Math.max(0, Math.min(ids.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
+    setState({ focusedId: ids[index] });
+    scroll(index);
+  } else if (e.key === " " && i >= 0 && s.focusedId) {
     e.preventDefault();
     const d = s.downloads[s.focusedId];
     if (d) actions.toggle(d);
-  } else if (e.key === "Enter" && s.focusedId) {
+  } else if (e.key === "Enter" && i >= 0 && s.focusedId) {
     const d = s.downloads[s.focusedId];
     if (d?.status === "completed") actions.open(d.id);
   } else if ((e.key === "a" || e.key === "A") && (e.ctrlKey || e.metaKey)) {
@@ -92,19 +106,20 @@ function onTableKey(e: React.KeyboardEvent, ids: string[]) {
 }
 
 const SORTABLE: Partial<Record<string, [SortKey, SortKey]>> = {
-  name: ["name", "name"],
-  size: ["size", "size"],
+  name: ["name", "name_desc"],
+  size: ["size", "size_asc"],
+  status: ["progress", "progress_asc"],
   added: ["newest", "oldest"],
 };
 
 function TableHeader({ ids }: { ids: string[] }) {
-  const checkedCount = useStore((s) => Object.keys(s.checked).length);
+  const checkedCount = useStore((s) => ids.reduce((total, id) => total + Number(!!s.checked[id]), 0));
   const sort = useStore((s) => s.sort);
   const all = ids.length > 0 && checkedCount >= ids.length;
   const some = checkedCount > 0 && !all;
 
   const toggleAll = () => {
-    if (all || some) setState({ checked: {} });
+    if (all) setState({ checked: {} });
     else {
       const checked: Record<string, true> = {};
       ids.forEach((id) => (checked[id] = true));
@@ -115,7 +130,9 @@ function TableHeader({ ids }: { ids: string[] }) {
   const head = (key: string, label: string, cls: string) => {
     const s = SORTABLE[key];
     const activeSort = s && (sort === s[0] || sort === s[1]);
+    const ascending = ["oldest", "name", "size_asc", "progress_asc"].includes(sort);
     return (
+      <div role="columnheader" aria-sort={activeSort ? ascending ? "ascending" : "descending" : undefined}>
       <button
         type="button"
         className={`th ${cls}${activeSort ? " th--active" : ""}`}
@@ -124,25 +141,26 @@ function TableHeader({ ids }: { ids: string[] }) {
       >
         {label}
         {activeSort && (
-          <motion.span className="th__arrow" animate={{ rotate: sort === "oldest" ? 180 : 0 }} transition={spring.micro}>
+          <motion.span className="th__arrow" animate={{ rotate: ascending ? 180 : 0 }} transition={spring.micro}>
             <Icon.ChevronDown size={12} />
           </motion.span>
         )}
       </button>
+      </div>
     );
   };
 
   return (
-    <div className="table__head" role="row">
-      <div className="c-check">
-        <Checkbox checked={all} indeterminate={some} onChange={toggleAll} label="Select all" />
+    <div className="table__head" role="row" aria-rowindex={1}>
+      <div className="c-check" role="columnheader">
+        <Checkbox checked={all} indeterminate={some} onChange={toggleAll} label={tr("Select all")} />
       </div>
-      <div className="c-toggle" />
-      {head("name", "Name", "c-name")}
-      {head("size", "Size", "c-size")}
-      <div className="th c-status">Status</div>
-      <div className="th c-speed">Speed</div>
-      {head("added", "Added", "c-added")}
+      <div className="c-toggle" role="columnheader" aria-label={tr("Actions")} />
+      {head("name", tr("Name"), "c-name")}
+      {head("size", tr("Size"), "c-size")}
+      {head("status", tr("Status"), "c-status")}
+      <div className="th c-speed" role="columnheader">{tr("Speed")}</div>
+      {head("added", tr("Time"), "c-added")}
     </div>
   );
 }
@@ -164,7 +182,8 @@ function barState(d: Download): BarState {
   }
 }
 
-const Row = memo(function Row({ id, y, onMenu }: { id: string; y: number; onMenu: (a: Anchor) => void }) {
+const Row = memo(function Row({ id, rowIndex, y, onMenu }: { id: string; rowIndex: number; y: number; onMenu: (a: Anchor) => void }) {
+  useLanguage();
   const d = useStore((s) => s.downloads[id]);
   const focused = useStore((s) => s.focusedId === id);
   const checked = useStore((s) => !!s.checked[id]);
@@ -178,21 +197,28 @@ const Row = memo(function Row({ id, y, onMenu }: { id: string; y: number; onMenu
     <motion.div
       className={`row${focused ? " row--focused" : ""}${checked ? " row--checked" : ""}${done ? " row--done" : ""}`}
       role="row"
-      aria-selected={focused}
+      id={"download-" + id}
+      aria-rowindex={rowIndex}
+      aria-selected={checked}
       initial={fresh ? { y: y - 10, opacity: 0 } : { y, opacity: 1 }}
       animate={{ y, opacity: 1 }}
       transition={spring.smooth}
       onMouseDown={(e) => {
-        if (e.button === 0) setState({ focusedId: id, detailOpen: getState().detailOpen });
+        if (e.button === 0) {
+          e.currentTarget.closest<HTMLElement>('[role="grid"]')?.focus({ preventScroll: true });
+          setState({ focusedId: id });
+        }
       }}
-      onDoubleClick={() => done && actions.open(id)}
+      onDoubleClick={(e) => {
+        if (done && !(e.target as HTMLElement).closest("button")) actions.open(id);
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         setState({ focusedId: id });
         onMenu({ x: e.clientX, y: e.clientY });
       }}
     >
-      <div className="c-check" onMouseDown={(e) => e.stopPropagation()}>
+      <div role="gridcell" className="c-check" onMouseDown={(e) => e.stopPropagation()}>
         <Checkbox
           checked={checked}
           onChange={() =>
@@ -203,10 +229,10 @@ const Row = memo(function Row({ id, y, onMenu }: { id: string; y: number; onMenu
               return { checked: next };
             })
           }
-          label={`Select ${d.fileName}`}
+          label={tr("Select {name}", { name: d.fileName })}
         />
       </div>
-      <div className="c-toggle">
+      <div role="gridcell" className="c-toggle">
         <motion.button
           type="button"
           className="icon-btn icon-btn--row"
@@ -214,7 +240,7 @@ const Row = memo(function Row({ id, y, onMenu }: { id: string; y: number; onMenu
           transition={spring.micro}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={() => actions.toggle(d)}
-          aria-label={active || d.status === "queued" ? "Pause" : done ? "Open" : "Resume"}
+          aria-label={active || d.status === "queued" ? tr("Pause") : done ? tr("Open") : tr("Resume")}
         >
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.span
@@ -236,7 +262,7 @@ const Row = memo(function Row({ id, y, onMenu }: { id: string; y: number; onMenu
           </AnimatePresence>
         </motion.button>
       </div>
-      <div className="c-name">
+      <div role="gridcell" className="c-name">
         <span className="file-glyph">
           <FileGlyph category={d.category} />
         </span>
@@ -247,14 +273,14 @@ const Row = memo(function Row({ id, y, onMenu }: { id: string; y: number; onMenu
           <span className="host">{hostOf(d.finalUrl ?? d.url) || "—"}</span>
         </span>
       </div>
-      <div className="c-size num">{formatBytes(d.totalBytes)}</div>
-      <div className="c-status">
+      <div role="gridcell" className="c-size num">{formatBytes(d.totalBytes)}</div>
+      <div role="gridcell" className="c-status">
         <StatusCell d={d} />
       </div>
-      <div className="c-speed">
+      <div role="gridcell" className="c-speed">
         {active && d.speedBps > 0 ? <Bytes bytes={d.speedBps} perSecond /> : <span className="muted">—</span>}
       </div>
-      <div className="c-added">
+      <div role="gridcell" className="c-added">
         {active && d.etaSecs != null ? (
           <span className="num eta">{formatEta(d.etaSecs)}</span>
         ) : (
@@ -266,9 +292,10 @@ const Row = memo(function Row({ id, y, onMenu }: { id: string; y: number; onMenu
 });
 
 function StatusCell({ d }: { d: Download }) {
-  const pct = percent(d.downloadedBytes, d.totalBytes);
+  const pct = downloadPercent(d);
+  const mismatch = checksumWarning(d);
   const kind =
-    d.status === "completed" ? "done" : d.status === "error" ? "error" : d.status === "needs_refresh" ? "refresh" : "bar";
+    d.status === "completed" ? mismatch ? "mismatch" : "done" : d.status === "error" ? "error" : d.status === "needs_refresh" ? "refresh" : "bar";
 
   return (
     <AnimatePresence mode="wait" initial={false}>
@@ -277,42 +304,47 @@ function StatusCell({ d }: { d: Download }) {
           <ProgressBar value={pct == null ? null : pct / 100} state={barState(d)} />
           <span className="status-bar__pct">
             {d.status === "queued" ? (
-              <span className="muted">Queued</span>
+              <span className="muted" title={d.retryAt ? new Date(d.retryAt).toLocaleString() : undefined}>{d.retryAt ? tr("Retry") : tr("Queued")}</span>
+            ) : d.status === "verifying" ? (
+              <span className="muted">{d.kind === "media" ? tr("Merging") : tr("Checking")}</span>
             ) : d.status === "paused" ? (
-              <span className="muted">{pct == null ? "Paused" : `${Math.floor(pct)}%`}</span>
+              <span className="muted">{pct == null ? tr("Paused") : `${Math.floor(pct)}%`}</span>
             ) : pct == null ? (
-              <span className="muted">{d.status === "probing" ? "Starting" : "—"}</span>
+              <span className="muted">{d.status === "probing" ? tr("Starting") : "—"}</span>
             ) : (
               <Percent value={pct} />
             )}
           </span>
         </motion.div>
       )}
+      {kind === "mismatch" && <motion.div key="mismatch" className="status-label status-label--error">
+        <Icon.Alert size={14} /> {tr("Hash mismatch")}
+      </motion.div>}
       {kind === "done" && (
         <motion.div key="done" className="status-label" initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={spring.smooth}>
           <motion.svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
             <motion.path d="m5 12.5 4.5 4.5L19 7.5" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.35, ease: [0.2, 0, 0, 1], delay: 0.05 }} />
           </motion.svg>
-          Completed
+          {d.seeding ? tr("Seeding") : d.checksum || d.kind === "torrent" ? tr("Verified") : tr("Completed")}
         </motion.div>
       )}
       {kind === "error" && (
         <motion.div key="error" className="status-label status-label--error" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fade} title={d.error ?? undefined}>
           <Icon.Alert size={14} />
-          <span className="truncate">{d.error ?? "Failed"}</span>
+          <span className="truncate">{d.error ?? tr("Failed")}</span>
         </motion.div>
       )}
       {kind === "refresh" && (
         <motion.div key="refresh" className="status-label status-label--refresh" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fade}>
           <Icon.Link size={14} />
-          <span className="truncate">Link expired</span>
+          <span className="truncate">{tr("Link expired")}</span>
           <button
             type="button"
             className="chip-btn"
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => setState({ refreshId: d.id })}
           >
-            Refresh
+            {tr("Refresh")}
           </button>
         </motion.div>
       )}
@@ -329,18 +361,18 @@ function EmptyState() {
       </div>
       {filtered ? (
         <>
-          <div className="empty__title">Nothing matches</div>
-          <div className="empty__body">Try a different filter or search.</div>
+          <div className="empty__title">{tr("Nothing matches")}</div>
+          <div className="empty__body">{tr("Try a different filter or search.")}</div>
           <button type="button" className="btn btn--ghost" onClick={() => setState({ filter: "all", search: "" })}>
-            Clear filters
+            {tr("Clear filters")}
           </button>
         </>
       ) : (
         <>
-          <div className="empty__title">No downloads yet</div>
-          <div className="empty__body">Paste a link, drop one onto this window, or press Ctrl+N.</div>
+          <div className="empty__title">{tr("No downloads yet")}</div>
+          <div className="empty__body">{tr("Paste a link, drop one onto this window, or press Ctrl+N.")}</div>
           <button type="button" className="btn btn--primary" onClick={() => actions.openAdd()}>
-            <Icon.Plus size={15} /> Add download
+            <Icon.Plus size={15} /> {tr("Add download")}
           </button>
         </>
       )}

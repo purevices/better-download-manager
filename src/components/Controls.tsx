@@ -2,6 +2,18 @@ import { useId, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { spring } from "../lib/motion";
 
+export function navigateGroup(e: React.KeyboardEvent<HTMLButtonElement>) {
+  const key = e.key;
+  if (!["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "Home", "End"].includes(key)) return;
+  e.preventDefault();
+  const list = Array.from(e.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+  const rtl = document.documentElement.dir === "rtl";
+  const delta = key === "ArrowDown" || key === (rtl ? "ArrowLeft" : "ArrowRight") ? 1 : -1;
+  const next = key === "Home" ? 0 : key === "End" ? list.length - 1 : (list.indexOf(e.currentTarget) + delta + list.length) % list.length;
+  list[next]?.focus();
+  list[next]?.click();
+}
+
 export function Checkbox({
   checked,
   indeterminate,
@@ -100,6 +112,8 @@ export function Segmented<T extends string>({
             key={o.value}
             type="button"
             role="radio"
+            tabIndex={active || (!options.some((option) => option.value === value) && o === options[0]) ? 0 : -1}
+            onKeyDown={navigateGroup}
             aria-checked={active}
             title={o.title}
             className={`segmented__item${active ? " segmented__item--active" : ""}`}

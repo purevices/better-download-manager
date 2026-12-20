@@ -32,15 +32,17 @@ Better Download Manager is a free, open-source download manager for Windows. It 
 
 ## Download
 
+This page describes the 0.3.0 source tree. Earlier releases may lack some features.
+
 **[Get the latest release →](https://github.com/purevices/better-download-manager/releases/latest)**
 
 | File | Use it when |
 |---|---|
 | `BetterDownloadManager-<version>-setup-x64.exe` | You want a normal install with a Start menu entry and an uninstaller. **Most people want this one.** |
 | `BetterDownloadManager-<version>-x64.msi` | You deploy software with Group Policy or Intune. |
-| `BetterDownloadManager-<version>-portable-x64.exe` | You don't want to install anything. Settings and history are kept in `%APPDATA%\dev.bdm.app`. |
+| `BetterDownloadManager-<version>-portable-x64.exe` | You don't want to install anything. Keep the portable filename and put the EXE in a writable folder. The profile lives in `data` beside it. |
 
-The builds aren't code-signed yet, so Windows SmartScreen will say *"Windows protected your PC"*. Click **More info → Run anyway**. If you'd like to verify the file first, compare it with `SHA256SUMS.txt` on the release page:
+Development builds are unsigned unless the release owner supplies signing credentials. Check the source and compare the file’s SHA-256 with the checksum list for that build. Unsigned and portable builds use manual updates.
 
 ```powershell
 Get-FileHash .\BetterDownloadManager-*-setup-x64.exe -Algorithm SHA256
@@ -52,14 +54,14 @@ Get-FileHash .\BetterDownloadManager-*-setup-x64.exe -Algorithm SHA256
 
 **Engine**
 
-- **Adaptive segmentation.** A download starts on two connections. The engine adds more only while each new one still raises throughput by more than 7%, up to 16. When a connection finishes, it takes over half of the largest remaining piece, so the last few percent don't crawl along on a single connection.
+- **Adaptive segmentation.** Transfers normally start on two connections, or four for large files when allowed. The engine adds more only while each new one still raises throughput by more than 7%, up to 16. When a connection finishes, it takes over half of the largest remaining piece, so the last few percent don't crawl along on a single connection.
 - **Stall recovery.** A connection that sends nothing for 3 seconds is dropped and reopened on a fresh TCP connection, starting from the exact byte it stopped at. Connections running at under a quarter of the median speed are replaced the same way.
 - **Crash-safe resume.** Data reaches the disk before progress is saved to SQLite (WAL), so saved progress never claims bytes that aren't there. On resume the engine sends `If-Range` and checks the server's ETag or Last-Modified date, so it never splices together two versions of a file.
 - **Expired links keep their progress.** If the server answers 403 or 410 on resume, the row shows *Link expired*. Paste a fresh link and the download picks up where it stopped.
 
 **Windows**
 
-- Files are preallocated without admin rights, given Mark-of-the-Web like a browser download, and renamed `file (1).ext` instead of overwriting an existing file.
+- Large partial files use sparse allocation where supported. Finished files receive Mark-of-the-Web and are renamed `file (1).ext` instead of overwriting an existing file.
 - The PC is kept awake only while something is downloading. The app opts out of Efficiency mode throttling, and progress shows on the taskbar button.
 - **Wi-Fi diagnostics.** The Connections tab reads your live Wi-Fi link (standard, band, signal in dBm, link rate) and tells you whether the bottleneck is your Wi-Fi, the server or your internet plan.
 
@@ -68,7 +70,23 @@ Get-FileHash .\BetterDownloadManager-*-setup-x64.exe -Algorithm SHA256
 - Every number rolls and every bar eases with springs. Reduced-motion settings are respected.
 - The list is virtualized, so thousands of downloads scroll smoothly.
 - Paste a link anywhere, or drop one onto the window, to add it.
-- Priorities, a limit on downloads at once, a global speed limit and Low/Medium/High speed modes.
+- Priorities, category folders, simultaneous download limits, global and per-file speed limits and three speed modes.
+- Choose Light, Dark, OLED or the Windows setting. The desktop interface supports English, Spanish and right-to-left Arabic.
+
+### New in 0.3.0
+
+- **Background downloads.** Close to the tray, start minimized with Windows and get notifications about completions, failures or expired links. Use Quit in the tray menu to exit. Clipboard offers are opt-in and require review.
+- **Recovery.** A transient failure can queue up to six more attempts. Between attempts the job frees its slot and observes server retry deadlines.
+- **Verification.** Paste a SHA-256 or SHA-512 checksum under Advanced. A mismatch against your value prevents publication. A differing server digest shows a warning and blocks opening through BDM. Recheck completed files in Details.
+- **Scheduling.** Choose a daily window, including overnight windows. Leave BDM running in the tray. Wake timers depend on Windows power settings and hardware. Sleep and shutdown are one-time actions with a confirmation and 60-second countdown.
+- **Command line.** Pass one or more quoted HTTP(S) links to the EXE. A second launch forwards links to the same profile. Use `--minimized` to start in the tray.
+- **Portable use.** A `bdm.portable` file beside the application also selects a local profile. Installed data stays in `%APPDATA%\dev.bdm.app`. Downloaded files go to configured folders. Protected sessions remain tied to your Windows account.
+
+### Optional transfer types
+
+**Video.** Install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org/download.html) on your PATH, or put `yt-dlp.exe` and `ffmpeg.exe` in a `tools` folder beside the EXE. Restart BDM and check Settings → Tools. Choose Video for supported on-demand HLS and DASH streams. BDM fetches pieces and FFmpeg combines tracks into MKV. Live and encrypted playlists are unsupported.
+
+**BitTorrent.** Enable it in Settings → Tools or the Add dialog. Use a whole v1 magnet, a local `.torrent` file or an HTTP(S) torrent URL. Trackers and peers can see your IP address. Uploading and extended seeding are off by default. Sharing requires an upload cap and an unrestricted Windows network. Extended seeding stops at a 1:1 ratio or 30 minutes. You can stop sharing earlier.
 
 <p align="center">
   <img src="assets/screenshot-progress.png" width="49%" alt="Progress tab with the piece map and speed graph">
@@ -77,18 +95,16 @@ Get-FileHash .\BetterDownloadManager-*-setup-x64.exe -Algorithm SHA256
 
 ## Browser extension
 
-The app comes with an extension for Chrome, Edge, Brave, Vivaldi and Opera. Once it's connected, downloads you start in the browser go to Better Download Manager instead, along with the site's cookies and referrer, so links that need you to be signed in still work. If the app is closed, the extension opens it.
+Open **Settings → Browser extension** to install the per-user connector. The setup sheet supports Chrome, Edge, Brave, Vivaldi, Opera and Firefox. The extension uses native messaging and a local Windows named pipe. See the [privacy and permission guide](docs/extension-privacy.md).
 
-To connect it, open **Settings → Browser extension** (the app also offers this on first launch) and follow the three steps. The app installs a small connector, shows you where to load the extension, and confirms when your browser says hello. It needs no admin rights and opens no network ports: the browser and the app talk over Chromium native messaging and a private Windows pipe.
-
-The toolbar popup looks and works like the app. It shows live progress, pause and resume, speed modes, and lets you skip sites or let small files stay in the browser.
+Choose file patterns, URL and site exclusions, minimum size and cookie forwarding in Capture. Alt-click a direct link to bypass capture once. Form-based POST downloads stay in the browser. BDM can display progress without collecting the form body or repeating the request. Use **Files on this page** to select links, images or media.
 
 <p align="center">
   <img src="assets/screenshot-extension-setup.png" width="62%" alt="Connect your browser sheet with three setup steps">
   <img src="assets/screenshot-extension-popup.png" width="30%" alt="Extension popup with downloads in progress">
 </p>
 
-Until the extension is on the Chrome Web Store, it's loaded with *Developer mode → Load unpacked*. The setup sheet walks you through it.
+Chromium browsers currently require **Developer mode → Load unpacked**. For Firefox development, open `about:debugging#/runtime/this-firefox` and choose **Load Temporary Add-on** with the Firefox manifest. Permanent Firefox installation requires a signed extension.
 
 ## How fast is it?
 
@@ -125,22 +141,28 @@ Better Download Manager was consistent from run to run. A single connection swun
 
 ## Build from source
 
-You need Windows 10 or 11, Rust (MSVC toolchain), Node.js 20+ and WebView2, which comes with Windows 11.
+You need Windows 10 or 11, Rust (MSVC toolchain), Node.js 24 and WebView2, which comes with Windows 11.
 
 ```powershell
 git clone https://github.com/purevices/better-download-manager
 cd better-download-manager
-npm install
+npm ci
 
 npm run tauri dev      # desktop app with the real engine
 npm run dev            # UI only, in a browser, with a simulated engine
-npm run tauri build    # installers in src-tauri/target/release/bundle
+powershell -NoProfile -File packaging/build.ps1   # staged x64 packages
+npm run package:extensions
+node packaging/metadata.mjs
+npx playwright install chromium
+npm run test:ui
+npm run test:extension
 ```
 
 Backend tests run from `src-tauri/`:
 
 ```powershell
-cargo test
+cargo test --locked --features ipc-tests
+cargo test --locked --no-default-features
 cargo test --test downloads real_download -- --ignored --nocapture   # the real-world benchmark above
 ```
 
@@ -160,11 +182,12 @@ cargo test --test downloads real_download -- --ignored --nocapture   # the real-
 
 - [x] Segmented engine, queue, resume, link refresh, Wi-Fi diagnostics
 - [x] Browser extension for Chrome, Edge, Brave, Vivaldi and Opera
-- [ ] Extension on the Chrome Web Store and Edge Add-ons, and a Firefox version
-- [ ] Code-signed builds and auto-update
-- [ ] Scheduler (start and stop at set times)
-- [ ] HLS/DASH video streams
-- [ ] Torrents
+- [x] Firefox development package, daily schedule, signed-update integration and release tooling
+- [x] Checksum verification, automatic retries and sparse files
+- [x] Optional video downloads and BitTorrent
+- [ ] Publish signed Windows releases, submit to WinGet and get browser store approval
+
+See [release preparation](packaging/README.md) for signing requirements and local checks.
 
 Ideas and bug reports are welcome in [Issues](https://github.com/purevices/better-download-manager/issues).
 

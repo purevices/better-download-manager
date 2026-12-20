@@ -163,6 +163,7 @@ async fn snapshots_precede_deltas_and_dead_channels_are_pruned() {
                     saw_pause |= download.status == DownloadStatus::Paused && download.id == d.id;
                 }
                 EngineEvent::Removed { id } => saw_removal |= id == d.id,
+                EngineEvent::SettingsChanged { .. } => {}
                 EngineEvent::Snapshot { .. } => panic!("duplicate snapshot"),
             }
         }

@@ -4,7 +4,7 @@
 const $ = (id) => document.getElementById(id);
 
 let state = {
-  tab: "downloads",
+  tab: new URLSearchParams(location.search).get("tab") === "capture" ? "capture" : "downloads",
   appRunning: false,
   hostConnected: false,
   hostError: null,
@@ -58,28 +58,16 @@ function hostOf(rawUrl) {
   }
 }
 
-function categoryIcon(category) {
-  const inner = {
-    video: `<path d="m10 9.5 4.5 2.5-4.5 2.5Z" fill="currentColor" stroke="none"/>`,
-    audio: `<path d="M10.5 15.5V9.2l4.5-1v6"/><circle cx="9.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="14" cy="14.2" r="1.2" fill="currentColor"/>`,
-    archive: `<path d="M12 7.5v1.5M12 10.5v1.5M12 13.5v1.5M11 16.5h2v1.5h-2z"/>`,
-    program: `<rect x="8" y="9" width="8" height="7" rx="1.2"/><path d="M8 11.3h8"/>`,
-    document: `<path d="M8.5 11h7M8.5 13.7h7M8.5 16.4h4.5"/>`,
-    image: `<circle cx="10" cy="10.5" r="1.2"/><path d="m7.5 17 3.4-3.4 2.1 2.1 1.5-1.5 2 2.8"/>`,
-    other: `<path d="M9 12.5h6M9 15.5h4"/>`,
-  }[category || "other"];
-
-  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l4.5 4.5v11.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5Z" opacity="0.9"/><path d="M14 3.5V8h4.5" opacity="0.55"/>${inner}</svg>`;
+function glyph(id) {
+  const template = $(id) || $("file-other");
+  return template.content.firstElementChild.cloneNode(true);
 }
 
-const ICONS = {
-  play: `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.86l10.2-6.4a1 1 0 0 0 0-1.72L9.5 4.74A1 1 0 0 0 8 5.6Z"/></svg>`,
-  pause: `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>`,
-  folder: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/></svg>`,
-  open: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>`,
-  retry: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg>`,
-  x: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>`,
-};
+function element(tag, className) {
+  const node = document.createElement(tag);
+  node.className = className;
+  return node;
+}
 
 function showToast(msg) {
   const el = $("toast");
@@ -166,7 +154,7 @@ function renderDownloads() {
   const listEl = $("download-list");
   const sorted = [...(state.downloads || [])].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
   const activeCount = sorted.filter(
-    (d) => d.status === "downloading" || d.status === "queued" || d.status === "probing"
+    (d) => d.status === "downloading" || d.status === "queued" || d.status === "probing" || d.status === "verifying"
   ).length;
 
   const badge = $("active-badge");
@@ -191,11 +179,11 @@ function renderDownloads() {
 
   // Keep DOM compact (top 25 most recent).
   const shown = sorted.slice(0, 25);
-  listEl.innerHTML = "";
+  listEl.replaceChildren();
 
   for (const d of shown) {
     const item = document.createElement("div");
-    const isErr = d.status === "error" || d.status === "needs_refresh";
+    const isErr = d.status === "error" || d.status === "needs_refresh" || d.checksumWarning;
     const isDone = d.status === "completed";
     const isPaused = d.status === "paused";
     const isActive = d.status === "downloading" || d.status === "probing" || d.status === "verifying";
@@ -210,20 +198,21 @@ function renderDownloads() {
           ? 100
           : 0;
 
-    let metaHtml = "";
-    if (d.status === "needs_refresh") {
-      metaHtml = `<span class="dl-meta dl-meta--err">Link expired · click refresh</span>`;
-    } else if (d.status === "error") {
-      metaHtml = `<span class="dl-meta dl-meta--err">${escapeHtml(d.error || "Failed")}</span>`;
-    } else if (isDone) {
-      metaHtml = `<span class="dl-meta num">Completed<span class="dot"></span>${formatBytes(d.totalBytes ?? d.downloadedBytes)}</span>`;
-    } else if (isActive) {
-      const eta = formatEta(d.etaSecs);
-      metaHtml = `<span class="dl-meta num">${formatBytes(d.speedBps)}/s${eta ? `<span class="dot"></span>${eta}` : ""}<span class="dot"></span>${formatBytes(d.downloadedBytes)} / ${formatBytes(d.totalBytes)}</span>`;
-    } else if (isPaused) {
-      metaHtml = `<span class="dl-meta num">Paused<span class="dot"></span>${formatBytes(d.downloadedBytes)} / ${formatBytes(d.totalBytes)}</span>`;
-    } else {
-      metaHtml = `<span class="dl-meta num">Queued<span class="dot"></span>${formatBytes(d.totalBytes)}</span>`;
+    const meta = element("span", isErr ? "dl-meta dl-meta--err" : "dl-meta num");
+    const size = formatBytes(d.totalBytes);
+    const amount = formatBytes(d.downloadedBytes) + " / " + size;
+    const parts = [];
+    if (d.checksumWarning) parts.push("Checksum mismatch");
+    else if (d.status === "needs_refresh") parts.push("Link expired · click refresh");
+    else if (d.status === "error") parts.push(d.error || "Failed");
+    else if (isDone) parts.push(d.seeding ? "Seeding" : d.verified ? "Verified" : "Completed", formatBytes(d.totalBytes ?? d.downloadedBytes));
+    else if (d.status === "verifying") parts.push("Verifying", amount);
+    else if (isActive) parts.push(formatBytes(d.speedBps) + "/s", formatEta(d.etaSecs), amount);
+    else if (isPaused) parts.push("Paused", amount);
+    else parts.push("Queued", size);
+    for (const text of parts.filter(Boolean)) {
+      if (meta.childNodes.length) meta.append(element("span", "dot"));
+      meta.append(document.createTextNode(text));
     }
 
     const showBar = !isDone;
@@ -233,20 +222,21 @@ function renderDownloads() {
     actions.className = "dl-actions";
 
     if (d.status === "needs_refresh") {
-      actions.appendChild(actionBtn("Refresh link in browser", ICONS.retry, async () => {
+      actions.appendChild(actionBtn("Refresh link in browser", "icon-retry", async () => {
         await send("start_refresh", { id: d.id });
         showToast("Re-download the file to refresh");
       }));
     } else if (isDone) {
-      actions.appendChild(actionBtn("Open file", ICONS.open, () => send("open_file", { id: d.id })));
-      actions.appendChild(actionBtn("Show in folder", ICONS.folder, () => send("show_in_folder", { id: d.id })));
+      if (d.seeding) actions.appendChild(actionBtn("Stop sharing", "icon-pause", () => send("pause", { id: d.id })));
+      if (!d.checksumWarning) actions.appendChild(actionBtn("Open file", "icon-open", () => send("open_file", { id: d.id })));
+      actions.appendChild(actionBtn("Show in folder", "icon-folder", () => send("show_in_folder", { id: d.id })));
     } else if (isActive || d.status === "queued") {
-      actions.appendChild(actionBtn("Pause", ICONS.pause, async () => {
+      actions.appendChild(actionBtn("Pause", "icon-pause", async () => {
         await send("pause", { id: d.id });
         await poll();
       }));
     } else {
-      actions.appendChild(actionBtn(isErr ? "Retry" : "Resume", isErr ? ICONS.retry : ICONS.play, async () => {
+      actions.appendChild(actionBtn(isErr ? "Retry" : "Resume", isErr ? "icon-retry" : "icon-play", async () => {
         await send("resume", { id: d.id });
         await poll();
       }));
@@ -254,19 +244,21 @@ function renderDownloads() {
 
     const top = document.createElement("div");
     top.className = "dl-top";
-    top.innerHTML = `
-      <div class="dl-glyph">${categoryIcon(d.category)}</div>
-      <div class="dl-info">
-        <div class="dl-name" title="${escapeAttr(d.fileName)}">${escapeHtml(d.fileName)}</div>
-        ${metaHtml}
-      </div>`;
-    top.appendChild(actions);
+    const icon = element("div", "dl-glyph");
+    icon.append(glyph("file-" + d.category));
+    const info = element("div", "dl-info");
+    const name = element("div", "dl-name");
+    name.textContent = name.title = d.fileName;
+    info.append(name, meta);
+    top.append(icon, info, actions);
     item.appendChild(top);
 
     if (showBar) {
       const bar = document.createElement("div");
       bar.className = "bar";
-      bar.innerHTML = `<div class="bar__fill ${barClass}" style="width:${pct.toFixed(1)}%"></div>`;
+      const fill = element("div", "bar__fill " + barClass);
+      fill.style.width = pct.toFixed(1) + "%";
+      bar.append(fill);
       item.appendChild(bar);
     }
 
@@ -280,7 +272,7 @@ function actionBtn(title, iconSvg, onClick) {
   b.className = "icon-btn icon-btn--xs";
   b.title = title;
   b.setAttribute("aria-label", title);
-  b.innerHTML = iconSvg;
+  b.append(glyph(iconSvg));
   b.addEventListener("click", (e) => {
     e.stopPropagation();
     onClick();
@@ -290,6 +282,13 @@ function actionBtn(title, iconSvg, onClick) {
 
 function renderCapture() {
   const cs = state.captureSettings;
+  $("sw-viewable").setAttribute("aria-checked", String(cs.captureViewable !== false));
+  $("sw-forms").setAttribute("aria-checked", String(cs.trackForms !== false));
+  if (!$("rules-form").dataset.hydrated && cs.fileTypes) {
+    $("file-types").value = cs.fileTypes.join(", ");
+    $("skip-urls").value = (cs.excludedAddresses || []).join("\n");
+    $("rules-form").dataset.hydrated = "true";
+  }
   $("sw-auto").setAttribute("aria-checked", String(Boolean(cs.autoCapture)));
   $("sw-cookies").setAttribute("aria-checked", String(Boolean(cs.forwardCookies)));
   $("sw-fallback").setAttribute("aria-checked", String(Boolean(cs.fallbackToBrowser)));
@@ -310,7 +309,7 @@ function renderCapture() {
   }
 
   const list = $("domain-list");
-  list.innerHTML = "";
+  list.replaceChildren();
   if (!excluded.length) {
     const empty = document.createElement("span");
     empty.style.cssText = "font-size:11px;color:var(--text-quaternary);";
@@ -324,7 +323,7 @@ function renderCapture() {
       const x = document.createElement("button");
       x.type = "button";
       x.setAttribute("aria-label", `Remove ${domain}`);
-      x.innerHTML = ICONS.x;
+      x.append(glyph("icon-x"));
       x.addEventListener("click", () =>
         updateCapture({ excludedDomains: excluded.filter((d) => d !== domain) })
       );
@@ -333,7 +332,7 @@ function renderCapture() {
     }
   }
 
-  $("ext-id").textContent = state.extensionId || chrome?.runtime?.id || "—";
+  $("ext-id").textContent = state.extensionId || globalThis.chrome?.runtime?.id || "—";
 }
 
 function renderFooter() {
@@ -350,18 +349,6 @@ function render() {
   renderDownloads();
   renderCapture();
   renderFooter();
-}
-
-function escapeHtml(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function escapeAttr(s) {
-  return escapeHtml(s).replace(/'/g, "&#39;");
 }
 
 // ── State Sync ──────────────────────────────────────────────────────────────
@@ -412,7 +399,88 @@ async function poll() {
 
 // ── Wire Events ─────────────────────────────────────────────────────────────
 
+// Executed only by the popup's Find button. Results stay in this popup
+// until the user selects individual links. Never inject player overlays.
+function pageFiles(kind, width) {
+  const links = new Set();
+  const add = (url) => {
+    if (links.size < 250 && /^https?:\/\//i.test(url)) {
+      try {
+        const parsed = new URL(url);
+        if (!parsed.username && !parsed.password) links.add(parsed.href);
+      } catch { /* malformed page resource */ }
+    }
+  };
+  if (kind === "link") {
+    for (const a of document.links) add(a.href);
+  } else if (kind === "image") {
+    for (const image of document.images) if (image.naturalWidth >= width) add(image.currentSrc || image.src);
+  } else {
+    for (const player of document.querySelectorAll("video, audio, source")) add(player.currentSrc || player.src);
+    for (const entry of performance.getEntriesByType("resource")) {
+      if (/\.(m3u8|mpd|mp4|webm|mp3|m4a)(?:\?|$)/i.test(entry.name)) add(entry.name);
+    }
+  }
+  return [...links];
+}
+
+function wirePageFiles() {
+  const list = $("page-list");
+  const add = $("page-add");
+  const kind = $("page-kind");
+  const min = $("page-min");
+  kind.onchange = () => {
+    min.hidden = kind.value !== "image";
+    list.replaceChildren();
+    add.disabled = true;
+  };
+  $("page-scan").onclick = async () => {
+    const api = globalThis.browser || chrome;
+    try {
+      const [tab] = await api.tabs.query({ active: true, currentWindow: true });
+      if (!tab || tab.incognito || !/^https?:\/\//i.test(tab.url)) throw new Error("Restricted tab");
+      const [{ result }] = await api.scripting.executeScript({
+        target: { tabId: tab.id }, func: pageFiles, args: [kind.value, Math.max(0, Number(min.value) || 0)],
+      });
+      list.replaceChildren();
+      add.disabled = true;
+      if (!result.length) list.textContent = "No matching files found.";
+      for (const link of result) {
+        const url = new URL(link);
+        const row = document.createElement("label");
+        const choice = document.createElement("input");
+        choice.type = "checkbox";
+        choice.value = link;
+        choice.dataset.referrer = tab.url;
+        if (tab.cookieStoreId) choice.dataset.storeId = tab.cookieStoreId;
+        if (kind.value === "media" && /\.(m3u8|mpd)$/i.test(url.pathname)) choice.dataset.media = "true";
+        choice.onchange = () => { add.disabled = !list.querySelector(":checked"); };
+        const name = document.createElement("span");
+        name.textContent = url.hostname + " · " + (url.pathname.split("/").pop() || "/");
+        if (choice.dataset.media) name.textContent += " → MKV";
+        row.append(choice, name);
+        list.append(row);
+      }
+    } catch {
+      list.textContent = "Open an ordinary web page to find files.";
+    }
+  };
+  add.onclick = async () => {
+    add.disabled = true;
+    let count = 0;
+    for (const box of list.querySelectorAll(":checked")) {
+      const result = await send("add_url", { url: box.value, referrer: box.dataset.referrer,
+        storeId: box.dataset.storeId, media: box.dataset.media === "true" });
+      if (result.ok) { box.checked = false; count++; }
+    }
+    add.disabled = !list.querySelector(":checked");
+    showToast(count + " added" + (add.disabled ? "" : " · Some links failed"));
+    await poll();
+  };
+}
+
 function init() {
+  wirePageFiles();
   // Tabs
   $("tab-downloads").addEventListener("click", () => {
     state.tab = "downloads";
@@ -458,6 +526,14 @@ function init() {
   });
 
   // Capture toggles
+  $("sw-viewable").addEventListener("click", () => updateCapture({ captureViewable: state.captureSettings.captureViewable === false }));
+  $("sw-forms").addEventListener("click", () => updateCapture({ trackForms: state.captureSettings.trackForms === false }));
+  $("rules-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const fileTypes = $("file-types").value.toLowerCase().split(/[,\s]+/).filter(Boolean);
+    const excludedAddresses = $("skip-urls").value.split(/\n/).map((s) => s.trim()).filter(Boolean);
+    await updateCapture({ fileTypes, excludedAddresses });
+  });
   $("sw-auto").addEventListener("click", () => updateCapture({ autoCapture: !state.captureSettings.autoCapture }));
   $("sw-cookies").addEventListener("click", () => updateCapture({ forwardCookies: !state.captureSettings.forwardCookies }));
   $("sw-fallback").addEventListener("click", () => updateCapture({ fallbackToBrowser: !state.captureSettings.fallbackToBrowser }));
@@ -581,10 +657,6 @@ function init() {
       ],
     };
     render();
-    if (new URLSearchParams(location.search).get("tab") === "capture") {
-      state.tab = "capture";
-      renderTabs();
-    }
     return;
   }
 

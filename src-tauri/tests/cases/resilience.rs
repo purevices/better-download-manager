@@ -92,6 +92,10 @@ async fn bad_partial_responses_are_never_published_and_first_403_is_an_error() {
 async fn transient_failures_retry_five_times_and_pause_interrupts_a_long_backoff() {
     let server = Server::new(1024, 0).await;
     let (_profile, engine) = profile().await;
+    // Isolate request-level retry from the optional job-level retry policy.
+    let mut settings = engine.get_settings().await.unwrap();
+    settings.max_retries = 0;
+    engine.update_settings(settings).await.unwrap();
     let id = engine
         .add_download(server.request("/error"))
         .await
@@ -109,15 +113,17 @@ async fn transient_failures_retry_five_times_and_pause_interrupts_a_long_backoff
                 >= Duration::from_millis((300_u64 << attempt) - 20)
         );
     }
+    // A long Retry-After now moves into the delayed job queue. Enable the
+    // queue retry policy for this part and make sure Pause clears its timer.
+    let mut settings = engine.get_settings().await.unwrap();
+    settings.max_retries = 6;
+    engine.update_settings(settings).await.unwrap();
     let id = engine
         .add_download(server.request("/wait"))
         .await
         .expect("start")
         .id;
-    wait_until(&engine, &id, |_| {
-        server.log().iter().any(|r| r.path == "/wait")
-    })
-    .await;
+    wait_until(&engine, &id, |d| d.download.retry_at.is_some()).await;
     tokio::time::timeout(Duration::from_secs(2), engine.pause_download(id.clone()))
         .await
         .expect("pause cannot wait for Retry-After")
@@ -331,6 +337,9 @@ async fn process_loss_recovers_only_flushed_bytes() {
             save_dir: None,
             headers: None,
             referrer: None,
+            speed_limit_bps: None,
+            expected_checksum: None,
+            kind: DownloadKind::Http,
             start_paused: false,
             priority: Priority::Normal,
             connections: Some(2),
@@ -403,4 +412,28 @@ async fn process_loss_recovers_only_flushed_bytes() {
         .expect("resume");
     server.verify(&completed(&restored, &row.id).await);
     restored.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn two_connection_origin_keeps_the_original_streams_when_a_helper_gets_429() {
+    let server = Server::new(16 * MIB, 32).await;
+    let (_profile, engine) = profile().await;
+    let mut req = server.request("/capped");
+    req.connections = Some(8);
+    let start = Instant::now();
+    let id = engine.add_download(req).await.unwrap().id;
+    let download = completed(&engine, &id).await;
+    let elapsed = start.elapsed();
+    let rejected = server.state.throttled.load(SeqCst);
+    assert!(rejected > 0, "fixture never reached its two-stream ceiling");
+    assert!(
+        rejected <= 4,
+        "excessive retries after throttling: {rejected}"
+    );
+    assert_eq!(download.retry_count, 0);
+    server.verify(&download);
+    eprintln!(
+        "Capped origin, 16 MiB in {elapsed:.2?}, {rejected} rejected helpers, SHA-256 matched"
+    );
+    engine.shutdown().await.unwrap();
 }

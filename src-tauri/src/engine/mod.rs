@@ -15,6 +15,9 @@ fn log_event(event: std::fmt::Arguments<'_>) {
     eprintln!("[bdm +{:.3}s] {event}", START.elapsed().as_secs_f64());
 }
 
+mod cookies;
+pub use cookies::DownloadCookie;
+mod checksum;
 mod disk;
 mod hosts;
 mod http;
@@ -23,13 +26,28 @@ mod live;
 mod manager;
 mod model;
 mod names;
+mod schedule;
+pub use schedule::Schedule;
+mod media;
 mod store;
+mod torrent;
 mod transfer;
+pub use media::{ToolStatus, tool_status};
 mod workers;
 
 use live::Span;
 use manager::{Manager, PendingStop};
 pub use model::*;
+
+pub fn valid_link(text: &str) -> bool {
+    !text.contains(char::is_whitespace) && http::parse_url(text).is_ok()
+}
+
+pub fn clipboard_candidate(text: &str) -> bool {
+    valid_link(text)
+        && http::parse_url(text)
+            .is_ok_and(|url| names::category(url.path(), None) != Category::Other)
+}
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
@@ -156,6 +174,15 @@ impl Engine {
             .await
     }
 
+    pub async fn set_speed_mode(&self, mode: SpeedMode) -> Result<(), String> {
+        self.call(move |manager| {
+            let mut settings = manager.settings.clone();
+            settings.speed_mode = mode;
+            manager.update_settings(settings).map(|_| ())
+        })
+        .await
+    }
+
     pub async fn probe_url(
         &self,
         url: String,
@@ -172,6 +199,7 @@ impl Engine {
         let source = http::Source {
             url: http::parse_url(&url)?,
             headers: http::headers(headers.as_ref(), None)?,
+            cookies: Arc::default(),
             hosts,
             ceiling,
         };
@@ -196,7 +224,22 @@ impl Engine {
     }
 
     pub async fn add_download(&self, request: AddDownloadRequest) -> Result<Download, String> {
-        self.call(move |manager| manager.add(request)).await
+        self.call(move |manager| manager.add(request, Vec::new()))
+            .await
+    }
+
+    pub async fn capture_download(
+        &self,
+        request: AddDownloadRequest,
+        cookies: Vec<DownloadCookie>,
+        refresh_id: Option<String>,
+    ) -> Result<Download, String> {
+        let _guard = self.control.actions.lock().await;
+        self.call(move |manager| match refresh_id {
+            Some(id) => manager.refresh_capture(&id, request, cookies),
+            None => manager.add(request, cookies),
+        })
+        .await
     }
 
     async fn wait_stopped(waits: PendingStop) -> Result<(), String> {
@@ -253,6 +296,34 @@ impl Engine {
         let _guard = self.control.actions.lock().await;
         self.call(move |manager| manager.resume(Some(&id), Some(url)))
             .await
+    }
+
+    pub async fn set_file_limit(&self, id: String, rate: Option<u64>) -> Result<(), String> {
+        self.call(move |manager| manager.file_limit(&id, rate))
+            .await
+    }
+
+    pub async fn verify_download(&self, id: String, expected: String) -> Result<String, String> {
+        let expected = checksum::normalize(&expected)?;
+        let lookup = id.clone();
+        let record = self
+            .call(move |manager| manager.completed_record(&lookup))
+            .await?;
+        let len = expected.len();
+        let digest = tokio::task::spawn_blocking(move || {
+            checksum::digest(&record, true, len, &Default::default())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.message)?;
+        let verified = digest == expected;
+        let result = digest.clone();
+        self.call(move |manager| manager.store_verification(&id, expected, result))
+            .await?;
+        if !verified {
+            return Err(format!("Checksum mismatch. Actual checksum: {digest}"));
+        }
+        Ok(digest)
     }
 
     pub async fn set_priority(&self, id: String, priority: Priority) -> Result<(), String> {

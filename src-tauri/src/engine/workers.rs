@@ -21,6 +21,7 @@ pub(super) struct Pool {
     pub total: Option<u64>,
     pub validators: Validators,
     pub limiter: Arc<Limiter>,
+    pub file_limiter: Arc<Limiter>,
     pub writer: mpsc::Sender<Message>,
     /// Reference point for `split_resume_ms`.
     pub epoch: Instant,
@@ -85,7 +86,7 @@ impl Pool {
                 if wanted == 0 {
                     return Ok(());
                 }
-                let limit = self.limiter.grant(wanted).await;
+                let limit = self.limiter.grant(&self.file_limiter, wanted).await;
                 let blocked =
                     (cfg!(debug_assertions) && self.writer.capacity() == 0).then(Instant::now);
                 let permit = self
@@ -324,7 +325,7 @@ impl Pool {
                     preferred = Some(index);
                 }
                 _ = monitor.tick() => {
-                    if self.limiter.enabled() { continue; }
+                    if self.limiter.enabled() || self.file_limiter.enabled() { continue; }
                     replace_stragglers(&self.live, &mut controls, Instant::now());
                     if self.splits_allowed() {
                         // A disappointing trial lowers the target for the next

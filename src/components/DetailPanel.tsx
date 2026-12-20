@@ -1,21 +1,23 @@
+import { tr } from "../lib/appearance";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { getApi, isTauri } from "../lib/api";
 import { getState, setState, useStore } from "../lib/store";
 import { actions } from "../lib/actions";
-import { formatBytes, formatEta, formatFullDate, formatMbps, formatSpeed, hostOf, percent } from "../lib/format";
+import { formatBytes, formatEta, formatFullDate, formatMbps, formatSpeed, hostOf, checksumWarning, downloadPercent } from "../lib/format";
 import { spring } from "../lib/motion";
 import type { Download, DownloadDetail, Segment, WifiInfo } from "../lib/types";
 import { FileGlyph, Icon } from "./Icons";
 import { ProgressBar } from "./ProgressBar";
 import { Bytes, Percent } from "./Numbers";
-import { Pressable, Segmented } from "./Controls";
+import { Pressable, Segmented, navigateGroup } from "./Controls";
 
-type Tab = "general" | "progress" | "connections";
+type Tab = "file" | "general" | "progress" | "connections";
 const TABS: { key: Tab; label: string }[] = [
   { key: "general", label: "General" },
   { key: "progress", label: "Progress" },
   { key: "connections", label: "Connections" },
+  { key: "file", label: "File" },
 ];
 
 /** Browser-only preview hook: `?demo=progress` / `?demo=connections` opens that tab. */
@@ -68,7 +70,7 @@ export function DetailPanel({ height }: { height: number }) {
   const id = useStore((s) => s.focusedId);
   const d = useStore((s) => (s.focusedId ? s.downloads[s.focusedId] : undefined));
   const [tab, setTab] = useState<Tab>(initialTab);
-  const detail = useDetail(id, tab !== "general");
+  const detail = useDetail(id, tab === "progress" || tab === "connections");
 
   return (
     <div className="detail" style={{ height }}>
@@ -79,20 +81,24 @@ export function DetailPanel({ height }: { height: number }) {
               key={t.key}
               type="button"
               role="tab"
+              id={"tab-" + t.key}
+              aria-controls="detail-content"
+              tabIndex={tab === t.key ? 0 : -1}
+              onKeyDown={navigateGroup}
               aria-selected={tab === t.key}
               className={`tab${tab === t.key ? " tab--active" : ""}`}
               onClick={() => setTab(t.key)}
             >
               {tab === t.key && <motion.span layoutId="tab-pill" className="tab__pill" transition={spring.snappy} />}
-              <span className="tab__label">{t.label}</span>
+              <span className="tab__label">{tr(t.label)}</span>
             </button>
           ))}
         </div>
-        <button type="button" className="icon-btn" aria-label="Hide details" title="Hide details (Ctrl+D)" onClick={() => setState({ detailOpen: false })}>
+        <button type="button" className="icon-btn" aria-label={tr("Hide details")} title={tr("Hide details (Ctrl+D)")} onClick={() => setState({ detailOpen: false })}>
           <Icon.X size={14} />
         </button>
       </div>
-      <div className="detail__body">
+      <div className="detail__body" role="tabpanel" id="detail-content" aria-labelledby={"tab-" + tab}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={d ? `${tab}` : "none"}
@@ -102,9 +108,13 @@ export function DetailPanel({ height }: { height: number }) {
             exit={{ opacity: 0, transition: { duration: 0.08 } }}
           >
             {!d ? (
-              <div className="detail__empty">Select a download to see its details.</div>
+              <div className="detail__empty">{tr("Select a download to see its details.")}</div>
+            ) : tab === "file" ? (
+              <FileOptions key={d.id} d={d} />
             ) : tab === "general" ? (
               <General d={d} />
+            ) : d.kind === "torrent" || d.kind === "media" ? (
+              <TransportDetails d={d} />
             ) : tab === "progress" ? (
               <ProgressTab d={d} detail={detail} />
             ) : (
@@ -118,7 +128,7 @@ export function DetailPanel({ height }: { height: number }) {
 }
 
 function General({ d }: { d: Download }) {
-  const pct = percent(d.downloadedBytes, d.totalBytes);
+  const pct = downloadPercent(d);
   const active = d.status === "downloading";
   const path = `${d.saveDir}${d.saveDir.endsWith("\\") ? "" : "\\"}${d.fileName}`;
   return (
@@ -131,10 +141,13 @@ function General({ d }: { d: Download }) {
         <div className="general__name" title={d.fileName}>
           {d.fileName}
         </div>
-        <button type="button" className="general__path" onClick={() => actions.showInFolder(d.id)} title="Show in folder">
+        <button type="button" className="general__path" onClick={() => actions.showInFolder(d.id)} title={tr("Show in folder")}>
           <span className="truncate">{path}</span>
           <Icon.Folder size={13} />
         </button>
+        {checksumWarning(d) && d.status === "completed" && <p className="status-label--error">{tr("Checksum mismatch. Verify the file before opening.")}</p>}
+        {d.retryAt && <p className="hint">{d.error} {tr("· Retry")} {d.retryCount} {tr("at")} {new Date(d.retryAt).toLocaleTimeString()}</p>}
+        {d.status === "queued" && !d.retryAt && <ScheduleNote />}
         <div className="general__progress">
           <ProgressBar
             value={pct == null ? (d.status === "completed" ? 1 : null) : pct / 100}
@@ -142,44 +155,46 @@ function General({ d }: { d: Download }) {
             height={6}
           />
           <span className="general__pct">{pct == null ? (d.status === "completed" ? "100%" : "—") : <Percent value={pct} />}</span>
-          {active && <span className="general__eta num">{formatEta(d.etaSecs)} left</span>}
+          {active && <span className="general__eta num">{formatEta(d.etaSecs)} {tr("left")}</span>}
         </div>
         <div className="facts">
-          <Fact label="Downloaded">
-            {active ? <Bytes bytes={d.downloadedBytes} /> : formatBytes(d.downloadedBytes)}
-            <span className="muted">/ {formatBytes(d.totalBytes)}</span>
+          <Fact label={tr("Downloaded")}>
+            <bdi dir="ltr">
+              {active ? <Bytes bytes={d.downloadedBytes} /> : formatBytes(d.downloadedBytes)}
+              <span className="muted"> / {formatBytes(d.totalBytes)}</span>
+            </bdi>
           </Fact>
-          <Fact label="Speed">{active ? <Bytes bytes={d.speedBps} perSecond /> : <span className="muted">—</span>}</Fact>
-          <Fact label="Added">{formatFullDate(d.addedAt)}</Fact>
-          <Fact label="Connections">
+          <Fact label={tr("Speed")}>{active ? <Bytes bytes={d.speedBps} perSecond /> : <span className="muted">—</span>}</Fact>
+          <Fact label={tr("Added")}>{formatFullDate(d.addedAt)}</Fact>
+          <Fact label={d.kind === "torrent" ? tr("Peers") : tr("Connections")}>
             <span className="num">{d.connections}</span>
-            <span className="muted">{d.resumable ? "· resumable" : "· no resume"}</span>
+            <span className="muted">{d.resumable ? tr("· resumable") : tr("· no resume")}</span>
           </Fact>
-          <Fact label="Priority">
+          <Fact label={tr("Priority")}>
             {d.status === "completed" ? (
-              <span className="cap">{d.priority}</span>
+              <span className="cap">{tr(d.priority[0].toUpperCase() + d.priority.slice(1))}</span>
             ) : (
               <Segmented
                 size="sm"
-                label="Priority"
+                label={tr("Priority")}
                 value={d.priority}
                 onChange={(p) => actions.setPriority(d.id, p)}
                 options={[
-                  { value: "low", label: "Low" },
-                  { value: "normal", label: "Normal" },
-                  { value: "high", label: "High" },
+                  { value: "low", label: tr("Low") },
+                  { value: "normal", label: tr("Normal") },
+                  { value: "high", label: tr("High") },
                 ]}
               />
             )}
           </Fact>
-          <Fact label="Source">
+          <Fact label={tr("Source")}>
             {d.webPage ? (
               <a className="link" href={d.webPage} target="_blank" rel="noreferrer" title={d.webPage}>
                 {hostOf(d.webPage)}
               </a>
             ) : (
               <span className="truncate muted" title={d.url}>
-                {hostOf(d.url) || d.url}
+                {d.kind === "torrent" ? "BitTorrent" : hostOf(d.url) || d.url}
               </span>
             )}
           </Fact>
@@ -188,26 +203,26 @@ function General({ d }: { d: Download }) {
       <div className="general__actions">
         {d.status === "completed" ? (
           <Pressable className="btn btn--primary btn--sm" onClick={() => actions.open(d.id)}>
-            <Icon.Open size={14} /> Open
+            <Icon.Open size={14} /> {tr("Open")}
           </Pressable>
-        ) : d.status === "downloading" || d.status === "queued" ? (
+        ) : ["downloading", "queued", "probing", "verifying"].includes(d.status) ? (
           <Pressable className="btn btn--ghost btn--sm" onClick={() => actions.pause(d.id)}>
-            <Icon.Pause size={12} /> Pause
+            <Icon.Pause size={12} /> {tr("Pause")}
           </Pressable>
         ) : d.status === "needs_refresh" ? (
           <Pressable className="btn btn--primary btn--sm" onClick={() => setState({ refreshId: d.id })}>
-            <Icon.Link size={14} /> Refresh link
+            <Icon.Link size={14} /> {tr("Refresh link")}
           </Pressable>
         ) : (
           <Pressable className="btn btn--primary btn--sm" onClick={() => actions.resume(d.id)}>
-            {d.status === "error" ? <Icon.Retry size={14} /> : <Icon.Play size={12} />} {d.status === "error" ? "Retry" : "Resume"}
+            {d.status === "error" ? <Icon.Retry size={14} /> : <Icon.Play size={12} />} {d.status === "error" ? tr("Retry") : tr("Resume")}
           </Pressable>
         )}
         <Pressable className="btn btn--ghost btn--sm" onClick={() => actions.showInFolder(d.id)}>
-          <Icon.Folder size={14} /> Folder
+          <Icon.Folder size={14} /> {tr("Folder")}
         </Pressable>
         <Pressable className="btn btn--ghost btn--sm" onClick={() => actions.copyLink(d.id)}>
-          <Icon.Copy size={14} /> Copy link
+          <Icon.Copy size={14} /> {tr("Copy link")}
         </Pressable>
       </div>
     </div>
@@ -260,12 +275,12 @@ function ProgressTab({ d, detail }: { d: Download; detail: DownloadDetail | null
     <div className="progress-tab">
       <div className="piecemap-wrap">
         <div className="pane-label">
-          Pieces
+          {tr("Pieces")}
           <span className="muted num">
-            {detail ? `${detail.segments.filter((s) => s.state === "active").length} active of ${detail.segments.length} segments` : ""}
+            {detail ? tr("{active} active of {count} segments", { active: detail.segments.filter((s) => s.state === "active").length, count: detail.segments.length }) : ""}
           </span>
         </div>
-        <div className="piecemap" aria-label="Downloaded pieces">
+        <div className="piecemap" aria-label={tr("Downloaded pieces")}>
           {Array.from({ length: CELLS }, (_, i) => {
             const f = map?.fill[i] ?? 0;
             return (
@@ -280,12 +295,12 @@ function ProgressTab({ d, detail }: { d: Download; detail: DownloadDetail | null
       </div>
       <div className="spark-wrap">
         <div className="pane-label">
-          Speed
-          <span className="muted num">peak {formatSpeed(peak)}</span>
+          {tr("Speed")}
+          <span className="muted num">{tr("peak")} {formatSpeed(peak)}</span>
         </div>
         <Sparkline values={hist} max={peak} />
         <div className="spark-now">
-          {d.status === "downloading" ? <Bytes bytes={d.speedBps} perSecond className="spark-now__val" /> : <span className="muted">Idle</span>}
+          {d.status === "downloading" ? <Bytes bytes={d.speedBps} perSecond className="spark-now__val" /> : <span className="muted">{tr("Idle")}</span>}
           {d.status === "downloading" && <span className="muted num">{formatMbps(d.speedBps)}</span>}
         </div>
       </div>
@@ -304,8 +319,8 @@ function Sparkline({ values, max }: { values: number[]; max: number }) {
     <svg className="spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id="spark-fill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#fff" stopOpacity="0.16" />
-          <stop offset="1" stopColor="#fff" stopOpacity="0" />
+          <stop offset="0" stopColor="var(--fill-inverse)" stopOpacity="0.16" />
+          <stop offset="1" stopColor="var(--fill-inverse)" stopOpacity="0" />
         </linearGradient>
       </defs>
       {[0.25, 0.5, 0.75].map((g) => (
@@ -328,16 +343,16 @@ function ConnectionsTab({ d, detail }: { d: Download; detail: DownloadDetail | n
       <div className="conn-list">
         <div className="conn-row conn-row--head">
           <span>#</span>
-          <span>Host</span>
-          <span>Address</span>
-          <span className="r">Speed</span>
-          <span className="r">Received</span>
+          <span>{tr("Host")}</span>
+          <span>{tr("Address")}</span>
+          <span className="r">{tr("Speed")}</span>
+          <span className="r">{tr("Received")}</span>
         </div>
         <div className="conn-scroll">
           <AnimatePresence initial={false}>
             {conns.length === 0 ? (
               <motion.div key="none" className="conn-empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                {d.status === "downloading" ? "Opening connections…" : "No open connections"}
+                {d.status === "downloading" ? tr("Opening connections…") : tr("No open connections")}
               </motion.div>
             ) : (
               conns.map((c) => (
@@ -401,41 +416,40 @@ function WifiCard({ speedBps }: { speedBps: number }) {
 
   let verdict: { title: string; body: string } | null = null;
   if (wifi && wifi.connected && wifi.rxRateMbps) {
-    // Real Wi-Fi throughput is ~0.65–0.7× the negotiated link rate.
-    const ceiling = wifi.rxRateMbps * 0.65;
+    // A negotiated PHY rate includes protocol overhead. Compare it with
+    // current traffic as a hint, never as a measured bandwidth ceiling.
+    const ceiling = wifi.rxRateMbps;
     const using = (globalDown * 8) / 1_000_000;
     const ratio = using / ceiling;
-    if (ratio > 0.8)
+    if (ratio > 0.55 && ratio <= 1)
       verdict = {
-        title: "Wi-Fi is the bottleneck",
-        body: `You're using ~${Math.round(ratio * 100)}% of what this link can carry. ${
-          wifi.band === "2.4" ? "Switching to 5 or 6 GHz, " : ""
-        }moving closer to the router, or Ethernet will help more than extra connections.`,
+        title: tr("Wi-Fi may be limiting speed"),
+        body: tr("Downloads are using about {percent}% of the reported link rate. Try moving closer to the router or using Ethernet.", { percent: Math.round(ratio * 100) }) + (wifi.band === "2.4" ? " " + tr("You can also try 5 or 6 GHz.") : ""),
       };
     else if ((wifi.signalQuality ?? 100) < 45)
-      verdict = { title: "Weak signal", body: "Signal is low. Moving closer to the router or switching band should raise the link rate." };
+      verdict = { title: tr("Weak signal"), body: tr("Signal is low. Moving closer to the router or switching band should raise the link rate.") };
     else if (speedBps > 0)
-      verdict = { title: "Wi-Fi has headroom", body: "Your link can go faster than this download; the limit is the server or your internet plan." };
+      verdict = { title: tr("Wi-Fi has headroom"), body: tr("This download uses part of the reported link rate. Server load, network traffic and speed limits can affect it.") };
   }
 
   return (
     <div className="wifi">
       <div className="pane-label">
         <span className="wifi__title">
-          <Icon.Wifi size={14} /> Network
+          <Icon.Wifi size={14} /> {tr("Network")}
         </span>
       </div>
       {wifi === undefined ? (
         <div className="skeleton" style={{ width: "70%" }} />
       ) : !wifi || !wifi.connected ? (
         <div className="wifi__wired">
-          <div className="strong">Not on Wi-Fi</div>
-          <div className="muted">Wired connections give the most consistent speed.</div>
+          <div className="strong">{tr("Not on Wi-Fi")}</div>
+          <div className="muted">{tr("Wired connections give the most consistent speed.")}</div>
         </div>
       ) : (
         <>
           <div className="wifi__head">
-            <div className="wifi__bars" aria-label={`Signal ${wifi.signalQuality}%`}>
+            <div className="wifi__bars" aria-label={tr("Signal {percent}%", { percent: wifi.signalQuality ?? 0 })}>
               {[1, 2, 3, 4].map((b) => (
                 <motion.span key={b} className="wifi__bar" animate={{ opacity: b <= bars ? 1 : 0.18 }} style={{ height: 4 + b * 3 }} transition={spring.smooth} />
               ))}
@@ -449,7 +463,7 @@ function WifiCard({ speedBps }: { speedBps: number }) {
           </div>
           <div className="wifi__rates num">
             <span>
-              <Icon.Down size={12} /> {wifi.rxRateMbps ?? "—"} Mbps link
+              <Icon.Down size={12} /> {wifi.rxRateMbps ?? "—"} {tr("Mbps link")}
             </span>
             <span className="muted">
               <Icon.Up size={12} /> {wifi.txRateMbps ?? "—"}
@@ -465,4 +479,75 @@ function WifiCard({ speedBps }: { speedBps: number }) {
       )}
     </div>
   );
+}
+
+function ScheduleNote() {
+  const schedule = useStore((s) => s.settings?.schedule);
+  if (!schedule) return null;
+  const time = (n: number) => [Math.floor(n / 60), n % 60].map((v) => String(v).padStart(2, "0")).join(":");
+  return <p className="hint">{tr("Daily download window ·")} {time(schedule.start)} – {time(schedule.stop)}</p>;
+}
+
+function TransportDetails({ d }: { d: Download }) {
+  const peers = d.kind === "torrent";
+  return <div className="file-options">
+    <strong>{peers ? "BitTorrent" : tr("Video")}</strong>
+    <p className="hint">{peers ? tr("Each piece is checked against the torrent before the folder is published.") :
+      tr("Fragments are downloaded in parallel and combined locally into an MKV file.")}</p>
+    <div className="facts">
+      <Fact label={peers ? tr("Peers") : tr("Connections")}>{d.connections}</Fact>
+      {!peers && <Fact label={tr("Fragments")}>{d.fragmentsDone ?? 0} / {d.fragmentCount ?? "—"}</Fact>}
+      <Fact label={tr("Downloaded")}>{formatBytes(d.downloadedBytes)}</Fact>
+      <Fact label={tr("Speed")}>{formatSpeed(d.speedBps)}</Fact>
+      {peers && <Fact label={tr("Uploaded")}>{formatBytes(d.uploadedBytes ?? 0)}</Fact>}
+      {peers && <Fact label={tr("Upload speed")}>{formatSpeed(d.uploadSpeedBps ?? 0)}</Fact>}
+    </div>
+    {d.seeding && <Pressable className="btn btn--ghost btn--sm" onClick={() => actions.pause(d.id)}>{tr("Stop sharing")}</Pressable>}
+    {d.error && <p className="status-label--error">{d.error}</p>}
+  </div>;
+}
+
+function FileOptions({ d }: { d: Download }) {
+  const [expected, setExpected] = useState(d.expectedChecksum || d.serverChecksum || "");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [rate, setRate] = useState(d.speedLimitBps ? String(d.speedLimitBps / 1048576) : "");
+  const done = d.status === "completed";
+  const save = async () => {
+    setBusy(true);
+    setMessage("");
+    try {
+      const api = await getApi();
+      if (done) {
+        await api.verifyDownload(d.id, expected.trim());
+        setMessage(tr("Verified against the supplied checksum."));
+      } else {
+        await api.setFileLimit(d.id, rate ? Math.round(Number(rate) * 1048576) : null);
+        setMessage(tr("Speed limit saved."));
+      }
+    } catch (e) {
+      setMessage(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (done && d.kind === "torrent") return <TransportDetails d={d} />;
+  return <div className="file-options">
+    <label className="field">
+      <span className="field__label">{done ? tr("Verify this file against SHA-256 or SHA-512") : tr("Speed limit for this file (MB/s)")}</span>
+      <div className="path-row">
+        {done ? <input className="input" dir="ltr" value={expected} onChange={(e) => { setExpected(e.target.value); setMessage(""); }} spellCheck={false} placeholder={tr("Paste expected checksum")} /> :
+          <input type="number" min={d.kind === "torrent" ? "0.015625" : "0.001"} step="any" className="input" placeholder={tr("No limit")} value={rate} onChange={(e) => { setRate(e.target.value); setMessage(""); }} />}
+        <Pressable className="btn btn--primary" disabled={busy || (done ? !expected.trim() : !!rate && !(Number(rate) >= (d.kind === "torrent" ? 0.015625 : 0.001) && Number(rate) <= 100000))} onClick={save}>
+          {busy ? tr("Working…") : done ? tr("Verify") : tr("Apply")}
+        </Pressable>
+      </div>
+    </label>
+    {message && <div role="status">{message}</div>}
+    {d.expectedChecksum && <div>{tr("Expected")} <code>{d.expectedChecksum}</code></div>}
+    {d.serverChecksum && <div>{tr("Server")} <code>{d.serverChecksum}</code></div>}
+    {d.checksum && <div>{tr("Calculated")} <code>{d.checksum}</code></div>}
+    {checksumWarning(d) &&
+      <p className="status-label--error">{tr("The checksum differs. Verify with the publisher before opening.")}</p>}
+  </div>;
 }
