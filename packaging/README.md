@@ -9,10 +9,10 @@ npm run package:extensions
 # On an ARM64 build host or with the MSVC ARM64 cross tools
 .\packaging\build.ps1 -Arch arm64
 node packaging/metadata.mjs
-winget validate --manifest dist-release/0.3.0/winget/purevices.BetterDownloadManager.yaml
+winget validate --manifest dist-release/0.3.1/winget/purevices.BetterDownloadManager.yaml
 ```
 
-The staging directory is `dist-release/<version>`. The x64 output includes NSIS, MSI and portable builds. ARM64 uses NSIS and portable. Run `python tests/portable-smoke.py dist-release/0.3.0/x64/BetterDownloadManager-0.3.0-portable-x64.exe` on an interactive Windows test host. It briefly reveals the test window. The test uses a disposable profile under `src-tauri/target` and a loopback HTTP origin.
+The staging directory is `dist-release/<version>`. The x64 output includes NSIS, MSI and portable builds. ARM64 uses NSIS and portable. Run `python tests/portable-smoke.py dist-release/0.3.1/x64/BetterDownloadManager-0.3.1-portable-x64.exe` on an interactive Windows test host. It briefly reveals the test window. The test uses a disposable profile under `src-tauri/target` and a loopback HTTP origin.
 
 ## Production signing
 

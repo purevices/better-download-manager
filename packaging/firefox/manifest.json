@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Better Download Manager",
   "short_name": "BDM",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Send downloads to Better Download Manager for Windows, choose file types, and monitor transfers from your toolbar.",
   "icons": {
     "16": "icons/icon16.png",

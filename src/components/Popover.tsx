@@ -6,6 +6,8 @@ import { spring } from "../lib/motion";
 export interface Anchor {
   x: number;
   y: number;
+  /** The trigger handles its own click, including a second click to close. */
+  trigger?: HTMLElement;
   /** Width of the anchoring element, used for right alignment. */
   w?: number;
   align?: "start" | "end";
@@ -49,6 +51,7 @@ export function Popover({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     const onDown = (e: PointerEvent) => {
+      if (anchor?.trigger?.contains(e.target as Node)) return;
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
     };
     const onBlur = () => onClose();
@@ -60,7 +63,7 @@ export function Popover({
       window.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("blur", onBlur);
     };
-  }, [open, onClose]);
+  }, [open, onClose, anchor?.trigger]);
 
   return createPortal(
     <AnimatePresence>

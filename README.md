@@ -32,7 +32,7 @@ Better Download Manager is a free, open-source download manager for Windows. It 
 
 ## Download
 
-This page describes the 0.3.0 source tree. Earlier releases may lack some features.
+In 0.3.1, clicking the sort, filter or main menu button a second time closes its menu. You can still switch menus with one click.
 
 **[Get the latest release →](https://github.com/purevices/better-download-manager/releases/latest)**
 

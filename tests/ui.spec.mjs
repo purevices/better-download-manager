@@ -90,6 +90,32 @@ test("theme, locale, system preference and last chosen language survive reload",
   await expect(page.locator(".detail__tabs")).toContainText("Conexiones");
 });
 
+test("toolbar menus close on a second press and switch in one click", async ({ page }) => {
+  await loadDesktop(page);
+  const menu = page.getByRole("menu");
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  for (const name of ["All files", "Newest", "Menu"]) {
+    const trigger = button(name);
+    await trigger.click();
+    await expect(menu).toBeVisible();
+    await trigger.click();
+    await expect(menu).toHaveCount(0, { timeout: 1500 });
+  }
+  await button("All files").click();
+  await button("Newest").click();
+  await expect(menu).toHaveCount(1);
+  await expect(menu).toContainText("Sort by");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await button("All files").press("Enter");
+  await expect(menu).toBeVisible();
+  await button("All files").press("Enter");
+  await expect(menu).toHaveCount(0);
+  await button("Menu").click();
+  await page.locator("#search-input").click();
+  await expect(menu).toHaveCount(0);
+});
+
 test("queue keyboard navigation scrolls, sorts, and clears hidden selections",async({page})=>{
   await page.setViewportSize(small);
   await loadDesktop(page);

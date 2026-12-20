@@ -34,18 +34,25 @@ const FILTERS: { key: FilterKey; label: string; group?: string }[] = [
   { key: "image", label: "Images", group: "Type" },
 ];
 
-function anchorOf(el: HTMLElement, align: "start" | "end" = "start"): Anchor {
-  const r = el.getBoundingClientRect();
-  return { x: r.left, y: r.bottom + 6, w: r.width, align };
-}
+type MenuKind = "sort" | "filter" | "main";
 
 export function Toolbar() {
   const checkedCount = useStore((s) => Object.keys(s.checked).length);
   const sort = useStore((s) => s.sort);
   const filter = useStore((s) => s.filter);
   const addOpen = useStore((s) => s.addOpen);
-  const [menu, setMenu] = useState<null | { kind: "sort" | "filter" | "main"; anchor: Anchor }>(null);
+  const [menu, setMenu] = useState<null | { kind: MenuKind; anchor: Anchor }>(null);
   const close = () => setMenu(null);
+  const menuButton = (kind: MenuKind) => ({
+    "aria-haspopup": "menu" as const,
+    "aria-expanded": menu?.kind === kind,
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+      if (menu?.kind === kind) return close();
+      const trigger = e.currentTarget;
+      const r = trigger.getBoundingClientRect();
+      setMenu({ kind, anchor: { trigger, x: r.left, y: r.bottom + 6, w: r.width, align: kind === "main" ? "end" : "start" } });
+    },
+  });
 
   return (
     <div className="toolbar">
@@ -88,14 +95,14 @@ export function Toolbar() {
               exit={{ opacity: 0, transition: { duration: 0.1 } }}
               transition={spring.snappy}
             >
-              <Pressable className="pill" onClick={(e) => setMenu({ kind: "sort", anchor: anchorOf(e.currentTarget) })}>
+              <Pressable className="pill" {...menuButton("sort")}>
                 <Icon.Sort size={14} />
                 {tr(SORTS.find((s) => s.key === sort)?.label ?? "")}
                 <Icon.ChevronDown size={13} className="pill__chev" />
               </Pressable>
               <Pressable
                 className={`pill${filter !== "all" ? " pill--on" : ""}`}
-                onClick={(e) => setMenu({ kind: "filter", anchor: anchorOf(e.currentTarget) })}
+                {...menuButton("filter")}
               >
                 <Icon.Filter size={14} />
                 {tr(FILTERS.find((f) => f.key === filter)?.label ?? "")}
@@ -131,7 +138,7 @@ export function Toolbar() {
         <Pressable
           className="icon-btn icon-btn--lg"
           aria-label={tr("Menu")}
-          onClick={(e) => setMenu({ kind: "main", anchor: anchorOf(e.currentTarget, "end") })}
+          {...menuButton("main")}
         >
           <Icon.Menu size={18} />
         </Pressable>
