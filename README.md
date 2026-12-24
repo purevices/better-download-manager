@@ -5,6 +5,8 @@
 <p align="center">
   <a href="https://github.com/purevices/better-download-manager/releases/latest"><b>Download for Windows</b></a>
   &nbsp;·&nbsp;
+  <a href="https://purevices.github.io/better-download-manager/">Website</a>
+  &nbsp;·&nbsp;
   <a href="https://cdn.jsdelivr.net/gh/purevices/better-download-manager@main/assets/trailer.mp4">Trailer</a>
   &nbsp;·&nbsp;
   <a href="#highlights">Highlights</a>
@@ -24,7 +26,7 @@
 
 ---
 
-Better Download Manager is a free, open-source download manager for Windows. It keeps the layout of Free Download Manager that people already know, with a list on top and details below. Underneath is a Rust engine that splits downloads across connections, recovers from stalls on its own, and resumes safely after a crash or an expired link. The interface is black and white, with spring animations in the style of iOS. There are no ads, no accounts and no bundled extras.
+Better Download Manager is a free, open-source download manager for Windows, and an alternative to Internet Download Manager (IDM). It keeps the layout of Free Download Manager that people already know, with a list on top and details below. Underneath is a Rust engine that splits downloads across connections, recovers from stalls on its own, and resumes safely after a crash or an expired link. The interface is black and white, with spring animations in the style of iOS. There are no ads, no accounts and no bundled extras.
 
 <p align="center">
   <a href="https://cdn.jsdelivr.net/gh/purevices/better-download-manager@main/assets/trailer.mp4"><img src="assets/trailer-poster.png" width="100%" alt="Watch the Better Download Manager trailer (29 seconds)"></a>
@@ -92,6 +94,20 @@ Get-FileHash .\BetterDownloadManager-*-setup-x64.exe -Algorithm SHA256
   <img src="assets/screenshot-progress.png" width="49%" alt="Progress tab with the piece map and speed graph">
   <img src="assets/screenshot-add.png" width="49%" alt="Add download sheet">
 </p>
+
+## Compared with IDM
+
+| | Better Download Manager | Internet Download Manager |
+|---|---|---|
+| Price | Free | Paid after a 30-day trial |
+| Source code | Open, MIT license | Closed |
+| Several connections | Yes | Yes |
+| BitTorrent | Optional | No |
+| Video downloads | With yt-dlp and FFmpeg | Built in |
+| Browser extension | Added by hand for now | Built in |
+| History | New in 2026 | Since 1999 |
+
+IDM is the more established choice if you mostly save video from web pages. Details are from the [IDM website](https://www.internetdownloadmanager.com/), checked in December 2026. This project is not affiliated with IDM or Tonec.
 
 ## Browser extension
 
